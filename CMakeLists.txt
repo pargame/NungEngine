@@ -70,6 +70,7 @@ if(APPLE)
 
     add_executable(nung_client
         apps/client/main.cpp
+        apps/client/ArenaRenderer.cpp
     )
     target_link_libraries(nung_client PRIVATE
         nung_sim
