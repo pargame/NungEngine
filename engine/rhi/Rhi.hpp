@@ -116,6 +116,5 @@ private:
 };
 
 std::unique_ptr<IDevice> createMetalDevice(SDL_Window* window, const DeviceOptions& options = {});
-std::unique_ptr<IDevice> createRhiDevice(BackendKind kind, SDL_Window* window, const DeviceOptions& options);
 
 } // namespace rhi
