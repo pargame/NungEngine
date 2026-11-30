@@ -1,0 +1,14 @@
+{
+  "basic": {
+    "startupFrames": 4,
+    "activeFrames": 6,
+    "recoveryFrames": 10,
+    "hitstopFrames": 4,
+    "hitstunFrames": 16,
+    "hitboxForwardOffset": 0.95,
+    "hitboxHeightOffset": 0.85,
+    "hitboxRadius": 0.62,
+    "knockbackHorizontal": 10.5,
+    "knockbackUpward": 5.2
+  }
+}

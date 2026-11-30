@@ -1,0 +1,14 @@
+{
+  "capsuleRadius": 0.45,
+  "capsuleHalfSegment": 0.30,
+  "walkSpeed": 5.5,
+  "runSpeed": 9.5,
+  "airAccel": 18.0,
+  "airMaxControlSpeed": 5.5,
+  "jumpVelY": 8.5,
+  "gravity": -22.0,
+  "knockbackDragPerSec": 14.0,
+  "arenaHalfExtent": 7.5,
+  "doubleTapWindowFrames": 12,
+  "inputBufferWindowFrames": 6
+}

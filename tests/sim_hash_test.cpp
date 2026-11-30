@@ -1,31 +1,51 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "sim/Locomotion.hpp"
 #include "sim/ScriptedBot.hpp"
+#include "sim/SimConfig.hpp"
 #include "sim/SimState.hpp"
 
 namespace {
 
-nung::SimState stepSlot0(nung::SimState state, int8_t mx, int8_t mz, uint16_t buttons = nung::kBtnNone,
-                         bool missing = false) {
+nung::SimState stepSlot0(nung::SimState state, const nung::SimConfig& cfg, int8_t mx, int8_t mz,
+                         uint16_t buttons = nung::kBtnNone, bool missing = false) {
     nung::TickInputs in{};
     in.slots[0].frame.moveX = mx;
     in.slots[0].frame.moveZ = mz;
     in.slots[0].frame.buttons = buttons;
     in.slots[0].missing = missing;
-    return nung::step(state, in, nullptr);
+    return nung::step(state, in, cfg, nullptr);
 }
 
-bool testCombatAndMidHitstopSnapshot() {
+bool testConfigLoadAndValidation(nung::SimConfig& outCfg) {
+    std::string err;
+    if (!nung::loadSimConfigFromDir(nung::resolveDefaultTuningDir(), outCfg, err)) {
+        std::fprintf(stderr, "FAIL: loadSimConfigFromDir failed: %s\n", err.c_str());
+        return false;
+    }
+
+    nung::SimConfig invalid = outCfg;
+    invalid.fighter.runSpeed = invalid.fighter.walkSpeed - 1.0f;
+    if (nung::validateSimConfig(invalid, err)) {
+        std::fprintf(stderr, "FAIL: validateSimConfig accepted runSpeed < walkSpeed\n");
+        return false;
+    }
+
+    std::printf("PASS [config-ssot]: loaded data/tuning/*.json & rejected invalid config\n");
+    return true;
+}
+
+bool testCombatAndMidHitstopSnapshot(const nung::SimConfig& cfg) {
     constexpr uint32_t kTotalTicks = 90;
     constexpr uint32_t kSplitTick = 39;
 
     nung::SimState continuous = nung::createInitialSimState();
     const float dummyStartX = continuous.fighters[1].pos.x;
     nung::PresentationEventQueue allEvents{};
-    continuous = nung::runScriptedTicks(continuous, 0, kTotalTicks, &allEvents);
+    continuous = nung::runScriptedTicks(continuous, 0, kTotalTicks, cfg, &allEvents);
 
     uint32_t hitSparkCount = 0;
     for (const auto& e : allEvents.events) {
@@ -45,10 +65,9 @@ bool testCombatAndMidHitstopSnapshot() {
         return false;
     }
 
-    const nung::SimState split = nung::runScriptedTicks(nung::createInitialSimState(), 0, kSplitTick);
+    const nung::SimState split = nung::runScriptedTicks(nung::createInitialSimState(), 0, kSplitTick, cfg);
     if (split.fighters[0].action != nung::FighterAction::Attack || split.fighters[0].hitstopFrames == 0) {
-        std::fprintf(stderr, "FAIL: tick %u snapshot did not capture active attack+hitstop (action=%u, hitstop=%u)\n",
-                     kSplitTick, static_cast<unsigned>(split.fighters[0].action), split.fighters[0].hitstopFrames);
+        std::fprintf(stderr, "FAIL: tick %u snapshot did not capture active attack+hitstop\n", kSplitTick);
         return false;
     }
 
@@ -58,7 +77,7 @@ bool testCombatAndMidHitstopSnapshot() {
         std::fprintf(stderr, "FAIL: deserializeSimState returned false\n");
         return false;
     }
-    restored = nung::runScriptedTicks(restored, kSplitTick, kTotalTicks);
+    restored = nung::runScriptedTicks(restored, kSplitTick, kTotalTicks, cfg);
 
     const uint64_t hashA = nung::hashSimState(continuous);
     const uint64_t hashB = nung::hashSimState(restored);
@@ -73,7 +92,7 @@ bool testCombatAndMidHitstopSnapshot() {
     return true;
 }
 
-bool testSimultaneousMutualHitFairness() {
+bool testSimultaneousMutualHitFairness(const nung::SimConfig& cfg) {
     nung::SimState state = nung::createInitialSimState();
     state.fighters[0].pos = {-0.6f, 0.0f, 0.0f};
     state.fighters[1].pos = { 0.6f, 0.0f, 0.0f};
@@ -83,9 +102,9 @@ bool testSimultaneousMutualHitFairness() {
     pressBoth.slots[1].frame.buttons = nung::kBtnAttack;
     nung::TickInputs idle{};
 
-    state = nung::step(state, pressBoth, nullptr);
-    for (int i = 0; i < nung::kBasicAttack.startupFrames; ++i) {
-        state = nung::step(state, idle, nullptr);
+    state = nung::step(state, pressBoth, cfg, nullptr);
+    for (int i = 0; i < cfg.basicAttack.startupFrames; ++i) {
+        state = nung::step(state, idle, cfg, nullptr);
     }
 
     if (state.fighters[0].action != nung::FighterAction::Hitstun ||
@@ -97,40 +116,39 @@ bool testSimultaneousMutualHitFairness() {
     return true;
 }
 
-bool testDiagonal45HitSymmetry() {
-    // 45-degree NE attack (dir8 = 3, forward = (+invSqrt2, 0, -invSqrt2))
-    // Distance along diagonal = 1.95m (just within hitboxForwardOffset 0.95 + hitboxRadius 0.62 + capsuleRadius 0.45 = 2.02m)
+bool testDiagonal45HitSymmetry(const nung::SimConfig& cfg) {
+    const float reach = cfg.basicAttack.hitboxForwardOffset + cfg.basicAttack.hitboxRadius + cfg.fighter.capsuleRadius;
+
     nung::SimState hitCase = nung::createInitialSimState();
     hitCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
     hitCase.fighters[0].facingDir8 = 3;
-    const float dHit = 1.95f * nung::kInvSqrt2;
+    const float dHit = (reach - 0.07f) * nung::kInvSqrt2;
     hitCase.fighters[1].pos = {dHit, 0.0f, -dHit};
 
     nung::TickInputs atk{};
     atk.slots[0].frame.buttons = nung::kBtnAttack;
     nung::TickInputs idle{};
-    hitCase = nung::step(hitCase, atk, nullptr);
-    for (int i = 0; i < nung::kBasicAttack.startupFrames; ++i) {
-        hitCase = nung::step(hitCase, idle, nullptr);
+    hitCase = nung::step(hitCase, atk, cfg, nullptr);
+    for (int i = 0; i < cfg.basicAttack.startupFrames; ++i) {
+        hitCase = nung::step(hitCase, idle, cfg, nullptr);
     }
     if (hitCase.fighters[1].action != nung::FighterAction::Hitstun) {
-        std::fprintf(stderr, "FAIL: 45-deg diagonal attack at 1.95m should hit\n");
+        std::fprintf(stderr, "FAIL: 45-deg diagonal attack inside reach should hit\n");
         return false;
     }
 
-    // Distance along diagonal = 2.10m (just outside 2.02m reach) -> must miss cleanly
     nung::SimState missCase = nung::createInitialSimState();
     missCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
     missCase.fighters[0].facingDir8 = 3;
-    const float dMiss = 2.10f * nung::kInvSqrt2;
+    const float dMiss = (reach + 0.08f) * nung::kInvSqrt2;
     missCase.fighters[1].pos = {dMiss, 0.0f, -dMiss};
 
-    missCase = nung::step(missCase, atk, nullptr);
-    for (int i = 0; i < nung::kBasicAttack.startupFrames + nung::kBasicAttack.activeFrames; ++i) {
-        missCase = nung::step(missCase, idle, nullptr);
+    missCase = nung::step(missCase, atk, cfg, nullptr);
+    for (int i = 0; i < cfg.basicAttack.startupFrames + cfg.basicAttack.activeFrames; ++i) {
+        missCase = nung::step(missCase, idle, cfg, nullptr);
     }
     if (missCase.fighters[1].action == nung::FighterAction::Hitstun) {
-        std::fprintf(stderr, "FAIL: 45-deg diagonal attack at 2.10m should miss\n");
+        std::fprintf(stderr, "FAIL: 45-deg diagonal attack outside reach should miss\n");
         return false;
     }
 
@@ -138,51 +156,51 @@ bool testDiagonal45HitSymmetry() {
     return true;
 }
 
-bool testDoubleTapRunAndNoFalseTrigger() {
+bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
     nung::SimState s = nung::createInitialSimState();
-    s = stepSlot0(s, 127, 0);
-    s = stepSlot0(s, 0, 0);
-    s = stepSlot0(s, 127, 0);
-    if (s.fighters[0].action != nung::FighterAction::Run || s.fighters[0].vel.x < nung::kFighterSpec.runSpeed - 0.1f) {
+    s = stepSlot0(s, cfg, 127, 0);
+    s = stepSlot0(s, cfg, 0, 0);
+    s = stepSlot0(s, cfg, 127, 0);
+    if (s.fighters[0].action != nung::FighterAction::Run || s.fighters[0].vel.x < cfg.fighter.runSpeed - 0.1f) {
         std::fprintf(stderr, "FAIL: double-tap D did not enter Run\n");
         return false;
     }
 
     nung::SimState noNeutral = nung::createInitialSimState();
-    noNeutral = stepSlot0(noNeutral, 127, 0);
-    noNeutral = stepSlot0(noNeutral, 127, -127);
-    noNeutral = stepSlot0(noNeutral, 127, 0);
+    noNeutral = stepSlot0(noNeutral, cfg, 127, 0);
+    noNeutral = stepSlot0(noNeutral, cfg, 127, -127);
+    noNeutral = stepSlot0(noNeutral, cfg, 127, 0);
     if (noNeutral.fighters[0].action == nung::FighterAction::Run) {
         std::fprintf(stderr, "FAIL: D -> D+W -> D falsely triggered Run\n");
         return false;
     }
 
     nung::SimState diag = nung::createInitialSimState();
-    diag = stepSlot0(diag, 127, 0);
-    diag = stepSlot0(diag, 0, 0);
-    diag = stepSlot0(diag, 127, -127);
+    diag = stepSlot0(diag, cfg, 127, 0);
+    diag = stepSlot0(diag, cfg, 0, 0);
+    diag = stepSlot0(diag, cfg, 127, -127);
     if (diag.fighters[0].action != nung::FighterAction::Run) {
         std::fprintf(stderr, "FAIL: diagonal rollover D -> neutral -> D+W did not enter Run\n");
         return false;
     }
 
     nung::SimState miss = nung::createInitialSimState();
-    miss = stepSlot0(miss, 127, 0);
-    miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
-    miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
-    miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
-    miss = stepSlot0(miss, 127, 0);
+    miss = stepSlot0(miss, cfg, 127, 0);
+    miss = stepSlot0(miss, cfg, 0, 0, nung::kBtnNone, true);
+    miss = stepSlot0(miss, cfg, 0, 0, nung::kBtnNone, true);
+    miss = stepSlot0(miss, cfg, 0, 0, nung::kBtnNone, true);
+    miss = stepSlot0(miss, cfg, 127, 0);
     if (miss.fighters[0].action == nung::FighterAction::Run) {
         std::fprintf(stderr, "FAIL: missing-input neutral falsely triggered Run\n");
         return false;
     }
 
     nung::SimState dashJump = s;
-    dashJump = stepSlot0(dashJump, 127, 0, nung::kBtnJump);
-    dashJump = stepSlot0(dashJump, 127, 0);
-    dashJump = stepSlot0(dashJump, 127, 0);
+    dashJump = stepSlot0(dashJump, cfg, 127, 0, nung::kBtnJump);
+    dashJump = stepSlot0(dashJump, cfg, 127, 0);
+    dashJump = stepSlot0(dashJump, cfg, 127, 0);
     if (dashJump.fighters[0].action != nung::FighterAction::Airborne ||
-        dashJump.fighters[0].vel.x < nung::kFighterSpec.runSpeed - 0.5f) {
+        dashJump.fighters[0].vel.x < cfg.fighter.runSpeed - 0.5f) {
         std::fprintf(stderr, "FAIL: dash jump lost horizontal run momentum\n");
         return false;
     }
@@ -194,9 +212,11 @@ bool testDoubleTapRunAndNoFalseTrigger() {
 } // namespace
 
 int main() {
-    if (!testCombatAndMidHitstopSnapshot()) return 1;
-    if (!testSimultaneousMutualHitFairness()) return 1;
-    if (!testDiagonal45HitSymmetry()) return 1;
-    if (!testDoubleTapRunAndNoFalseTrigger()) return 1;
+    nung::SimConfig cfg{};
+    if (!testConfigLoadAndValidation(cfg)) return 1;
+    if (!testCombatAndMidHitstopSnapshot(cfg)) return 1;
+    if (!testSimultaneousMutualHitFairness(cfg)) return 1;
+    if (!testDiagonal45HitSymmetry(cfg)) return 1;
+    if (!testDoubleTapRunAndNoFalseTrigger(cfg)) return 1;
     return 0;
 }

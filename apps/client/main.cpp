@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include "ArenaRenderer.hpp"
 #include "core/Types.hpp"
 #include "rhi/Rhi.hpp"
+#include "sim/SimConfig.hpp"
 #include "sim/SimState.hpp"
 
 namespace {
@@ -36,13 +38,20 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
 
+    const auto tuningDir = nung::resolveDefaultTuningDir();
+    nung::SimConfig config = nung::defaultSimConfig();
+    std::string cfgErr;
+    if (!nung::loadSimConfigFromDir(tuningDir, config, cfgErr)) {
+        std::fprintf(stderr, "Tuning load warning (%s), using defaults.\n", cfgErr.c_str());
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "NungEngine — Arena (WASD Walk, Double-Tap/Shift Run, Space Jump, J Attack, H Hurtbox)",
+        "NungEngine — Arena (WASD Walk, Double-Tap/Shift Run, Space Jump, J Attack, H Hurtbox, R Reload JSON)",
         1280, 720,
         SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -53,7 +62,7 @@ int main(int argc, char** argv) {
     }
 
     auto device = rhi::createMetalDevice(window, {});
-    nung::ArenaRenderer renderer(device.get());
+    nung::ArenaRenderer renderer(device.get(), config);
 
     nung::SimState currSim = nung::createInitialSimState();
     nung::SimState prevSim = currSim;
@@ -76,6 +85,17 @@ int main(int argc, char** argv) {
                     running = false;
                 } else if (ev.key.key == SDLK_H && !ev.key.repeat) {
                     showHurtboxes = !showHurtboxes;
+                } else if (ev.key.key == SDLK_R && !ev.key.repeat) {
+                    nung::SimConfig reloaded{};
+                    std::string err;
+                    if (nung::loadSimConfigFromDir(tuningDir, reloaded, err)) {
+                        device->waitIdle();
+                        config = reloaded;
+                        renderer.rebuildFighterMesh(config.fighter);
+                        std::printf("Hot-reloaded tuning JSON from %s\n", tuningDir.string().c_str());
+                    } else {
+                        std::fprintf(stderr, "Hot-reload failed: %s\n", err.c_str());
+                    }
                 }
             } else if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 int nw = 0, nh = 0;
@@ -101,12 +121,12 @@ int main(int argc, char** argv) {
             nung::TickInputs tickInputs{};
             tickInputs.slots[0].frame = pollLocalInput();
             tickInputs.slots[1].frame = {};
-            currSim = nung::step(prevSim, tickInputs, &eventQueue);
+            currSim = nung::step(prevSim, tickInputs, config, &eventQueue);
             accumulator -= nung::kFixedDt;
         }
 
         const float alpha = static_cast<float>(accumulator / nung::kFixedDt);
-        renderer.render(prevSim, currSim, alpha, viewerEntityId, showHurtboxes);
+        renderer.render(prevSim, currSim, config, alpha, viewerEntityId, showHurtboxes);
     }
 
     device->waitIdle();

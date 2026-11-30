@@ -4,17 +4,19 @@
 #include <memory>
 #include "core/Types.hpp"
 #include "rhi/Rhi.hpp"
+#include "sim/SimConfig.hpp"
 #include "sim/SimState.hpp"
 
 namespace nung {
 
 class ArenaRenderer {
 public:
-    explicit ArenaRenderer(rhi::IDevice* device);
+    ArenaRenderer(rhi::IDevice* device, const SimConfig& config);
 
     void resize(uint32_t width, uint32_t height);
-    void render(const SimState& prevSim, const SimState& currSim, float alpha,
-                EntityId viewerEntityId, bool showHurtboxes);
+    void rebuildFighterMesh(const FighterSpec& spec);
+    void render(const SimState& prevSim, const SimState& currSim, const SimConfig& config,
+                float alpha, EntityId viewerEntityId, bool showHurtboxes);
 
 private:
     struct Mesh {

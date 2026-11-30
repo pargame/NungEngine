@@ -5,6 +5,7 @@
 #include <vector>
 #include "core/Math3D.hpp"
 #include "core/Types.hpp"
+#include "sim/SimConfig.hpp"
 
 namespace nung {
 
@@ -46,42 +47,6 @@ enum class AttackPhase : uint8_t {
     Recovery = 3,
 };
 
-struct FighterSpec {
-    float   capsuleRadius = 0.45f;
-    float   capsuleHalfSegment = 0.30f; // total height = (0.45 + 0.30) * 2 = 1.50m
-    float   walkSpeed = 5.5f;
-    float   runSpeed = 9.5f;
-    float   airAccel = 18.0f;
-    float   airMaxControlSpeed = 5.5f;
-    float   jumpVelY = 8.5f;
-    float   gravity = -22.0f;
-    float   knockbackDragPerSec = 14.0f;
-    float   arenaHalfExtent = 7.5f;
-    uint8_t doubleTapWindowFrames = 12;
-
-    constexpr float totalHeight() const noexcept { return (capsuleRadius + capsuleHalfSegment) * 2.0f; }
-};
-
-struct AttackSpec {
-    uint16_t startupFrames = 4;
-    uint16_t activeFrames = 6;
-    uint16_t recoveryFrames = 10;
-    uint16_t hitstopFrames = 4;
-    uint16_t hitstunFrames = 16;
-    float    hitboxForwardOffset = 0.95f;
-    float    hitboxHeightOffset = 0.85f; // measured from feet origin (pos.y = 0)
-    float    hitboxRadius = 0.62f;
-    float    knockbackHorizontal = 10.5f;
-    float    knockbackUpward = 5.2f;
-
-    constexpr uint16_t totalFrames() const noexcept {
-        return static_cast<uint16_t>(startupFrames + activeFrames + recoveryFrames);
-    }
-};
-
-inline constexpr FighterSpec kFighterSpec{};
-inline constexpr AttackSpec  kBasicAttack{};
-
 constexpr AttackPhase phaseOf(const AttackSpec& spec, uint16_t stateFrame) noexcept {
     if (stateFrame < spec.startupFrames) return AttackPhase::Windup;
     if (stateFrame < spec.startupFrames + spec.activeFrames) return AttackPhase::Active;
@@ -121,7 +86,8 @@ struct SimState {
 };
 
 SimState createInitialSimState();
-SimState step(const SimState& prev, const TickInputs& inputs, PresentationEventQueue* outEvents = nullptr);
+SimState step(const SimState& prev, const TickInputs& inputs, const SimConfig& config,
+              PresentationEventQueue* outEvents = nullptr);
 void enterAction(FighterState& fighter, FighterAction nextAction, bool forceReset = false) noexcept;
 
 std::vector<uint8_t> serializeSimState(const SimState& state);

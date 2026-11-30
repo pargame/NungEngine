@@ -183,7 +183,7 @@ float interpolatedFighterYaw(const SimState& prevSim, const SimState& currSim,
 
 } // namespace
 
-ArenaRenderer::ArenaRenderer(rhi::IDevice* device) : _device(device) {
+ArenaRenderer::ArenaRenderer(rhi::IDevice* device, const SimConfig& config) : _device(device) {
     const rhi::TextureFormat swapFmt = _device->swapchain()->format();
     _solidPso = _device->createPipeline(makeScenePipelineDesc(swapFmt, false));
     _wirePso = _device->createPipeline(makeScenePipelineDesc(swapFmt, true));
@@ -194,14 +194,10 @@ ArenaRenderer::ArenaRenderer(rhi::IDevice* device) : _device(device) {
                                          kCubeIndices.size() * sizeof(uint16_t));
     _cubeMesh.indexCount = static_cast<uint32_t>(kCubeIndices.size());
 
+    rebuildFighterMesh(config.fighter);
+
     std::vector<Vertex> verts;
     std::vector<uint16_t> indices;
-
-    buildVerticalCapsuleGeometry(kFighterSpec.capsuleRadius, kFighterSpec.capsuleHalfSegment, 16, 6, verts, indices);
-    _capsuleMesh.vb = _device->createBuffer(rhi::BufferUsage::Vertex, verts.data(), verts.size() * sizeof(Vertex));
-    _capsuleMesh.ib = _device->createBuffer(rhi::BufferUsage::Index, indices.data(), indices.size() * sizeof(uint16_t));
-    _capsuleMesh.indexCount = static_cast<uint32_t>(indices.size());
-
     buildUnitSphereGeometry(16, 10, verts, indices);
     _sphereMesh.vb = _device->createBuffer(rhi::BufferUsage::Vertex, verts.data(), verts.size() * sizeof(Vertex));
     _sphereMesh.ib = _device->createBuffer(rhi::BufferUsage::Index, indices.data(), indices.size() * sizeof(uint16_t));
@@ -210,14 +206,23 @@ ArenaRenderer::ArenaRenderer(rhi::IDevice* device) : _device(device) {
     resize(_device->swapchain()->width(), _device->swapchain()->height());
 }
 
+void ArenaRenderer::rebuildFighterMesh(const FighterSpec& spec) {
+    std::vector<Vertex> verts;
+    std::vector<uint16_t> indices;
+    buildVerticalCapsuleGeometry(spec.capsuleRadius, spec.capsuleHalfSegment, 16, 6, verts, indices);
+    _capsuleMesh.vb = _device->createBuffer(rhi::BufferUsage::Vertex, verts.data(), verts.size() * sizeof(Vertex));
+    _capsuleMesh.ib = _device->createBuffer(rhi::BufferUsage::Index, indices.data(), indices.size() * sizeof(uint16_t));
+    _capsuleMesh.indexCount = static_cast<uint32_t>(indices.size());
+}
+
 void ArenaRenderer::resize(uint32_t width, uint32_t height) {
     _fbW = std::max(1u, width);
     _fbH = std::max(1u, height);
     _depthTex = createDepthTexture(_device, _fbW, _fbH);
 }
 
-void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, float alpha,
-                           EntityId viewerEntityId, bool showHurtboxes) {
+void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, const SimConfig& config,
+                           float alpha, EntityId viewerEntityId, bool showHurtboxes) {
     _device->runFrame([&]() {
         rhi::ICommandList* cmd = _device->beginFrame();
         if (!cmd) return;
@@ -269,15 +274,16 @@ void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, flo
         };
 
         // Arena floor (top surface at y = 0)
+        const float arenaSpan = config.fighter.arenaHalfExtent * 2.0f + 1.0f;
         const Matrix4x4 floorModel = Matrix4x4::multiply(
             Matrix4x4::translation(0.0f, -0.25f, 0.0f),
-            Matrix4x4::scale(16.0f, 0.5f, 16.0f)
+            Matrix4x4::scale(arenaSpan, 0.5f, arenaSpan)
         );
         drawMesh(_solidPso.get(), _cubeMesh, 1.0f, floorModel, {0.32f, 0.36f, 0.42f});
 
         // Solid fighters: shared root = T(p) * R(yaw) for capsule body + child visor
         const Matrix4x4 visorLocal = Matrix4x4::multiply(
-            Matrix4x4::translation(0.0f, 1.08f, kFighterSpec.capsuleRadius * 0.92f),
+            Matrix4x4::translation(0.0f, config.fighter.totalHeight() * 0.72f, config.fighter.capsuleRadius * 0.92f),
             Matrix4x4::scale(0.42f, 0.18f, 0.14f)
         );
 
@@ -327,7 +333,7 @@ void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, flo
             }
 
             Sphere hitbox{};
-            if (computeActiveHitbox(curr, p, hitbox)) {
+            if (computeActiveHitbox(curr, p, config.basicAttack, hitbox)) {
                 const Matrix4x4 hitModel = Matrix4x4::multiply(
                     Matrix4x4::translation(hitbox.center.x, hitbox.center.y, hitbox.center.z),
                     Matrix4x4::scale(hitbox.radius, hitbox.radius, hitbox.radius)

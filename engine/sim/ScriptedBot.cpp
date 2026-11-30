@@ -12,10 +12,10 @@ TickInputs makeScriptedTickInputs(uint32_t tick) noexcept {
     return inputs;
 }
 
-SimState runScriptedTicks(SimState state, uint32_t fromTick, uint32_t toTick,
+SimState runScriptedTicks(SimState state, uint32_t fromTick, uint32_t toTick, const SimConfig& config,
                           PresentationEventQueue* outEvents) {
     for (uint32_t t = fromTick; t < toTick; ++t) {
-        state = step(state, makeScriptedTickInputs(t), outEvents);
+        state = step(state, makeScriptedTickInputs(t), config, outEvents);
     }
     return state;
 }

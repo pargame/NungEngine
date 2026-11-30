@@ -14,16 +14,31 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 # 1. Headless Core & Simulation (zero SDL / RHI dependencies)
+find_package(nlohmann_json QUIET)
+if(NOT nlohmann_json_FOUND)
+    include(FetchContent)
+    FetchContent_Declare(
+        nlohmann_json
+        GIT_REPOSITORY https://github.com/nlohmann/json.git
+        GIT_TAG        v3.12.0
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+endif()
+
 add_library(nung_core INTERFACE)
 target_include_directories(nung_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/engine")
 
 add_library(nung_sim STATIC
+    engine/sim/SimConfig.cpp
     engine/sim/Sim.cpp
     engine/sim/Locomotion.cpp
     engine/sim/Combat.cpp
     engine/sim/SimSerialize.cpp
 )
-target_link_libraries(nung_sim PUBLIC nung_core)
+target_compile_definitions(nung_sim PRIVATE
+    NUNG_TUNING_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/tuning"
+)
+target_link_libraries(nung_sim PUBLIC nung_core PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(nung_bot STATIC
     engine/sim/ScriptedBot.cpp

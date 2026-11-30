@@ -7,15 +7,13 @@ namespace nung {
 
 namespace {
 
-constexpr uint8_t kInputBufferWindow = 6;
-
 EntityId allocEntity(SimState& state) noexcept {
     return EntityId{state.nextEntityIndex++, state.nextGeneration};
 }
 
-uint16_t lockedActionDuration(const FighterState& f) noexcept {
+uint16_t lockedActionDuration(const FighterState& f, const SimConfig& config) noexcept {
     switch (f.action) {
-        case FighterAction::Attack:  return kBasicAttack.totalFrames();
+        case FighterAction::Attack:  return config.basicAttack.totalFrames();
         case FighterAction::Hitstun: return f.hitstunDuration;
         default:                     return 0;
     }
@@ -42,25 +40,25 @@ InputFrame resolveSlotInput(FighterState& f, const SlotInput& slotIn, bool& outM
     return effective;
 }
 
-void updateInputBuffers(FighterState& f, uint16_t buttons) noexcept {
+void updateInputBuffers(FighterState& f, uint16_t buttons, uint8_t bufferWindow) noexcept {
     const uint16_t pressed = static_cast<uint16_t>(buttons & ~f.prevButtons);
     f.prevButtons = buttons;
 
     if (pressed & kBtnAttack) {
-        f.attackBufferFrames = kInputBufferWindow;
+        f.attackBufferFrames = bufferWindow;
     } else if (f.attackBufferFrames > 0) {
         --f.attackBufferFrames;
     }
 
     if (pressed & kBtnJump) {
-        f.jumpBufferFrames = kInputBufferWindow;
+        f.jumpBufferFrames = bufferWindow;
     } else if (f.jumpBufferFrames > 0) {
         --f.jumpBufferFrames;
     }
 }
 
-void advanceLockedAction(FighterState& f) noexcept {
-    const uint16_t duration = lockedActionDuration(f);
+void advanceLockedAction(FighterState& f, const SimConfig& config) noexcept {
+    const uint16_t duration = lockedActionDuration(f, config);
     if (duration == 0) return;
     ++f.stateFrame;
     if (f.stateFrame >= duration) {
@@ -97,7 +95,8 @@ SimState createInitialSimState() {
     return s;
 }
 
-SimState step(const SimState& prev, const TickInputs& inputs, PresentationEventQueue* outEvents) {
+SimState step(const SimState& prev, const TickInputs& inputs, const SimConfig& config,
+              PresentationEventQueue* outEvents) {
     SimState next = prev;
     next.tick = prev.tick + 1;
     uint16_t eventIndex = 0;
@@ -108,18 +107,18 @@ SimState step(const SimState& prev, const TickInputs& inputs, PresentationEventQ
 
         bool wasMissingNeutral = false;
         const InputFrame effective = resolveSlotInput(f, inputs.slots[i], wasMissingNeutral);
-        updateInputBuffers(f, effective.buttons);
+        updateInputBuffers(f, effective.buttons, config.fighter.inputBufferWindowFrames);
 
         if (f.hitstopFrames > 0) {
             --f.hitstopFrames;
             continue;
         }
 
-        advanceLockedAction(f);
-        stepLocomotion(f, effective, wasMissingNeutral, next.tick, eventIndex, outEvents);
+        advanceLockedAction(f, config);
+        stepLocomotion(f, effective, config, wasMissingNeutral, next.tick, eventIndex, outEvents);
     }
 
-    resolveCombatHits(next, eventIndex, outEvents);
+    resolveCombatHits(next, config, eventIndex, outEvents);
     return next;
 }
 
