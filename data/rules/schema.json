@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nung://rules/schema.json",
+  "title": "NungEngine 게임 규칙",
+  "description": "게임 규칙의 단일 정의. 필드의 의미·단위·범위는 여기에만 둔다. 실제 값은 data/rules 아래 파일에 있고, 폴더가 종류를, 파일 이름이 ID를 정한다(ID를 파일 안에 다시 적지 않는다). 다른 파일은 ID로만 참조한다. 시간은 60Hz 틱 단위 프레임, 길이는 미터, 방향은 8방향 정수(0:+Z, 2:+X, 4:-Z, 6:-X).",
+
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "다른 파일의 ID(확장자 뺀 파일 이름)."
+    },
+    "frames": { "type": "integer", "minimum": 0, "maximum": 600 },
+    "meters": { "type": "number", "minimum": 0 },
+    "dir8": { "type": "integer", "minimum": 0, "maximum": 7 },
+
+    "game": {
+      "description": "data/rules/game.json. 모드·캐릭터·장비와 무관하게 모두에게 같은 규칙.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["basicAttack", "gravity", "input", "guard"],
+      "properties": {
+        "basicAttack": {
+          "$ref": "#/$defs/id",
+          "description": "attacks/의 ID. 기본 공격은 캐릭터·장비와 무관하게 모두 이것으로 고정."
+        },
+        "gravity": { "type": "number", "exclusiveMaximum": 0, "description": "수직 가속도(m/s², 음수)." },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bufferWindowFrames", "doubleTapWindowFrames", "deadzoneEnterAxis", "deadzoneReleaseAxis", "missingInputHoldFrames"],
+          "properties": {
+            "bufferWindowFrames": { "allOf": [{ "$ref": "#/$defs/frames" }], "minimum": 1, "description": "버튼을 누른 뒤 행동이 가능해질 때까지 입력을 기억하는 기간." },
+            "doubleTapWindowFrames": { "$ref": "#/$defs/frames", "description": "같은(또는 인접) 방향을 두 번 눌러 달리기로 인정하는 간격." },
+            "deadzoneEnterAxis": { "type": "integer", "minimum": 1, "maximum": 127, "description": "중립에서 방향 입력으로 인정되는 스틱 크기." },
+            "deadzoneReleaseAxis": { "type": "integer", "minimum": 1, "maximum": 127, "description": "방향 입력 중 중립으로 돌아가는 스틱 크기. deadzoneEnterAxis 이하." },
+            "missingInputHoldFrames": { "$ref": "#/$defs/frames", "description": "입력이 도착하지 않을 때 마지막 이동 입력을 유지하는 틱 수. 넘으면 중립." }
+          }
+        },
+        "guard": {
+          "description": "가드 키를 누르고 있는 동안의 규칙. 행동 가능 상태에서만 시작한다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frontArcDir8", "damagePercent", "knockbackPercent", "blockstunFrames", "moveSpeedScale", "allowTurn"],
+          "properties": {
+            "frontArcDir8": { "type": "integer", "minimum": 0, "maximum": 3, "description": "바라보는 방향 기준 좌우 몇 칸(8방향)까지 막는가. 1이면 정면 3방향." },
+            "damagePercent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "막았을 때 받는 데미지 비율." },
+            "knockbackPercent": { "type": "integer", "minimum": 0, "maximum": 100, "description": "막았을 때 받는 넉백 비율." },
+            "blockstunFrames": { "$ref": "#/$defs/frames", "description": "막은 뒤 행동 불가 기간." },
+            "moveSpeedScale": { "type": "number", "minimum": 0, "maximum": 1, "description": "가드 중 걷기 속도 배율." },
+            "allowTurn": { "type": "boolean", "description": "가드 중 방향 전환 허용." }
+          }
+        }
+      }
+    },
+
+    "character": {
+      "description": "data/rules/characters/<id>.json. 몸과 이동 능력. 공격 방식은 갖지 않는다(기본 공격은 game, 스킬은 장비).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxHp", "body", "walkSpeed", "runSpeed", "jumpVelY", "airAccel", "airMaxControlSpeed", "hitDragPerSec"],
+      "properties": {
+        "maxHp": { "type": "integer", "minimum": 1 },
+        "body": {
+          "description": "피격 판정. 발 원점의 수직 캡슐.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["radius", "halfSegment"],
+          "properties": {
+            "radius": { "type": "number", "exclusiveMinimum": 0 },
+            "halfSegment": { "$ref": "#/$defs/meters" }
+          }
+        },
+        "walkSpeed": { "type": "number", "exclusiveMinimum": 0, "description": "m/s." },
+        "runSpeed": { "type": "number", "exclusiveMinimum": 0, "description": "m/s. walkSpeed 이상." },
+        "jumpVelY": { "type": "number", "exclusiveMinimum": 0, "description": "점프 순간 수직 속도(m/s)." },
+        "airAccel": { "$ref": "#/$defs/meters", "description": "공중 방향 입력 가속(m/s²)." },
+        "airMaxControlSpeed": { "$ref": "#/$defs/meters", "description": "공중 입력으로 낼 수 있는 최대 수평 속도. 이미 더 빠르면 그 속도를 유지." },
+        "hitDragPerSec": { "$ref": "#/$defs/meters", "description": "경직 중 수평 속도 감소량(m/s²)." }
+      }
+    },
+
+    "attack": {
+      "description": "data/rules/attacks/<id>.json. 공격 하나. 한 번의 공격은 같은 대상을 한 번만 맞힌다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startupFrames", "activeFrames", "recoveryFrames", "usableInAir", "damage", "hitbox", "knockback", "hitstopFrames", "hitstunFrames", "guard", "movement", "cancel"],
+      "properties": {
+        "startupFrames": { "$ref": "#/$defs/frames", "description": "선딜레이." },
+        "activeFrames": { "allOf": [{ "$ref": "#/$defs/frames" }], "minimum": 1, "description": "판정이 살아있는 구간." },
+        "recoveryFrames": { "$ref": "#/$defs/frames", "description": "후딜레이." },
+        "usableInAir": { "type": "boolean" },
+        "damage": { "type": "integer", "minimum": 0 },
+        "hitbox": {
+          "description": "구 판정. 발 원점 기준, 바라보는 방향으로 forward만큼 앞.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["forward", "height", "radius"],
+          "properties": {
+            "forward": { "type": "number" },
+            "height": { "type": "number" },
+            "radius": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "knockback": {
+          "description": "맞은 쪽의 속도를 이 값으로 덮어쓴다. 수평 방향은 공격자가 바라보는 방향.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["horizontal", "upward"],
+          "properties": {
+            "horizontal": { "$ref": "#/$defs/meters" },
+            "upward": { "$ref": "#/$defs/meters" }
+          }
+        },
+        "hitstopFrames": { "$ref": "#/$defs/frames", "description": "맞힌 순간 양쪽이 멈추는 기간." },
+        "hitstunFrames": { "allOf": [{ "$ref": "#/$defs/frames" }], "minimum": 1, "description": "맞은 쪽 행동 불가 기간." },
+        "guard": { "enum": ["blockable", "unblockable"] },
+        "movement": {
+          "description": "공격 중 시전자의 이동.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["entryVelocityScale", "speedScale", "allowTurn", "dragPerSec"],
+          "properties": {
+            "entryVelocityScale": { "type": "number", "minimum": 0, "maximum": 1, "description": "공격 시작 순간 기존 수평 속도에 곱하는 값." },
+            "speedScale": { "type": "number", "minimum": 0, "description": "공격 중 걷기 속도 배율. 0이면 입력으로 못 움직이고 dragPerSec로 감속." },
+            "allowTurn": { "type": "boolean" },
+            "dragPerSec": { "$ref": "#/$defs/meters", "description": "speedScale이 0일 때 수평 속도 감소량(m/s²)." }
+          }
+        },
+        "cancel": {
+          "description": "공격 도중 다른 행동으로 끊을 수 있는 시점과 대상.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fromFrame", "into"],
+          "properties": {
+            "fromFrame": { "$ref": "#/$defs/frames", "description": "이 프레임부터 끊기 가능. 전체 길이 이하." },
+            "into": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["basic", "skill", "jump", "dash", "guard"] }
+            }
+          }
+        }
+      }
+    },
+
+    "equipment": {
+      "description": "data/rules/equipment/<id>.json. 장비가 공격 방식을 정한다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "skillAttack"],
+      "properties": {
+        "slot": { "$ref": "#/$defs/id", "description": "끼우는 슬롯. 모드의 equipment.slots 중 하나." },
+        "skillAttack": { "$ref": "#/$defs/id", "description": "attacks/의 ID. 이 슬롯의 스킬 키로 발동." }
+      }
+    },
+
+    "mode": {
+      "description": "data/rules/modes/<id>.json. 한 판의 규칙. 인원은 spawns 개수, 팀은 spawns의 team 값들로 정해진다.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arenaHalfExtent", "spawns", "equipment", "defeat", "win"],
+      "properties": {
+        "arenaHalfExtent": { "type": "number", "exclusiveMinimum": 0, "description": "정사각 아레나 반폭(m)." },
+        "spawns": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x", "z", "facingDir8", "team", "character", "loadout"],
+            "properties": {
+              "x": { "type": "number" },
+              "z": { "type": "number" },
+              "facingDir8": { "$ref": "#/$defs/dir8" },
+              "team": { "type": "integer", "minimum": 0, "maximum": 15, "description": "같은 값끼리 같은 편. 개인전은 모두 다른 값." },
+              "character": { "$ref": "#/$defs/id", "description": "characters/의 ID." },
+              "loadout": {
+                "type": "object",
+                "description": "슬롯 이름 → equipment/의 ID. 비운 슬롯은 스킬 없음.",
+                "additionalProperties": { "$ref": "#/$defs/id" }
+              }
+            }
+          }
+        },
+        "equipment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["slots", "dropOnDefeat"],
+          "properties": {
+            "slots": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 4,
+              "items": { "$ref": "#/$defs/id" },
+              "description": "이 모드의 장비 슬롯. 순서대로 스킬 키 1, 2, ...에 대응."
+            },
+            "dropOnDefeat": { "type": "boolean" }
+          }
+        },
+        "defeat": {
+          "description": "체력이 0이 되면 탈락한다.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["respawn", "respawnDelayFrames", "respawnInvulnFrames"],
+          "properties": {
+            "respawn": { "type": "boolean" },
+            "respawnDelayFrames": { "type": "integer", "minimum": 0, "description": "respawn이 false면 무시." },
+            "respawnInvulnFrames": { "type": "integer", "minimum": 0, "description": "부활 직후 무적. respawn이 false면 무시." }
+          }
+        },
+        "win": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["condition", "timeLimitFrames"],
+          "properties": {
+            "condition": {
+              "enum": ["lastTeamStanding", "mostDefeats"],
+              "description": "lastTeamStanding: 한 팀만 남으면 승리. mostDefeats: 시간 종료 시 상대를 가장 많이 탈락시킨 팀 승리."
+            },
+            "timeLimitFrames": { "type": "integer", "minimum": 0, "description": "0이면 시간 제한 없음. mostDefeats는 0 불가." }
+          }
+        }
+      }
+    }
+  }
+}

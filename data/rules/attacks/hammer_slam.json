@@ -1,0 +1,14 @@
+{
+  "startupFrames": 18,
+  "activeFrames": 4,
+  "recoveryFrames": 24,
+  "usableInAir": false,
+  "damage": 220,
+  "hitbox": { "forward": 1.1, "height": 0.4, "radius": 1.1 },
+  "knockback": { "horizontal": 6.0, "upward": 11.0 },
+  "hitstopFrames": 8,
+  "hitstunFrames": 30,
+  "guard": "unblockable",
+  "movement": { "entryVelocityScale": 0.0, "speedScale": 0.0, "allowTurn": false, "dragPerSec": 20.0 },
+  "cancel": { "fromFrame": 46, "into": [] }
+}

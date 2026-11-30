@@ -1,0 +1,10 @@
+{
+  "maxHp": 1000,
+  "body": { "radius": 0.45, "halfSegment": 0.30 },
+  "walkSpeed": 5.5,
+  "runSpeed": 9.5,
+  "jumpVelY": 8.5,
+  "airAccel": 18.0,
+  "airMaxControlSpeed": 5.5,
+  "hitDragPerSec": 14.0
+}

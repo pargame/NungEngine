@@ -1,0 +1,19 @@
+{
+  "basicAttack": "basic",
+  "gravity": -22.0,
+  "input": {
+    "bufferWindowFrames": 6,
+    "doubleTapWindowFrames": 12,
+    "deadzoneEnterAxis": 64,
+    "deadzoneReleaseAxis": 38,
+    "missingInputHoldFrames": 2
+  },
+  "guard": {
+    "frontArcDir8": 1,
+    "damagePercent": 10,
+    "knockbackPercent": 30,
+    "blockstunFrames": 8,
+    "moveSpeedScale": 0.4,
+    "allowTurn": false
+  }
+}

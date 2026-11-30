@@ -1,0 +1,24 @@
+{
+  "arenaHalfExtent": 7.5,
+  "spawns": [
+    {"x": -6.0, "z": -5.25, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": -6.0, "z": -3.75, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": -6.0, "z": -2.25, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": -6.0, "z": -0.75, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": -6.0, "z": 0.75, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": -6.0, "z": 2.25, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": -6.0, "z": 3.75, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": -6.0, "z": 5.25, "facingDir8": 2, "team": 0, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": 6.0, "z": -5.25, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": 6.0, "z": -3.75, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": 6.0, "z": -2.25, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": 6.0, "z": -0.75, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": 6.0, "z": 0.75, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": 6.0, "z": 2.25, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "sword"}},
+    {"x": 6.0, "z": 3.75, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "hammer"}},
+    {"x": 6.0, "z": 5.25, "facingDir8": 6, "team": 1, "character": "default", "loadout": {"weapon": "sword"}}
+  ],
+  "equipment": { "slots": ["weapon"], "dropOnDefeat": false },
+  "defeat": { "respawn": true, "respawnDelayFrames": 300, "respawnInvulnFrames": 120 },
+  "win": { "condition": "mostDefeats", "timeLimitFrames": 10800 }
+}

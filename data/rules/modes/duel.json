@@ -1,0 +1,10 @@
+{
+  "arenaHalfExtent": 7.5,
+  "spawns": [
+    { "x": -2.2, "z": 0.0, "facingDir8": 2, "team": 0, "character": "default", "loadout": { "weapon": "sword" } },
+    { "x":  2.2, "z": 0.0, "facingDir8": 6, "team": 1, "character": "default", "loadout": { "weapon": "hammer" } }
+  ],
+  "equipment": { "slots": ["weapon"], "dropOnDefeat": false },
+  "defeat": { "respawn": false, "respawnDelayFrames": 0, "respawnInvulnFrames": 0 },
+  "win": { "condition": "lastTeamStanding", "timeLimitFrames": 0 }
+}
