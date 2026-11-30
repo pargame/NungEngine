@@ -2,6 +2,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -39,11 +40,14 @@ int main(int argc, char** argv) {
     (void)argv;
 
     const auto tuningDir = nung::resolveDefaultTuningDir();
-    nung::SimConfig config = nung::defaultSimConfig();
+    nung::SimConfig config{};
     std::string cfgErr;
     if (!nung::loadSimConfigFromDir(tuningDir, config, cfgErr)) {
-        std::fprintf(stderr, "Tuning load warning (%s), using defaults.\n", cfgErr.c_str());
+        std::fprintf(stderr, "ERROR: failed to load tuning SSOT: %s\n", cfgErr.c_str());
+        return 1;
     }
+    std::printf("Loaded tuning SSOT from %s (cfgHash=0x%016" PRIx64 ")\n",
+                tuningDir.string().c_str(), nung::hashSimConfig(config));
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());

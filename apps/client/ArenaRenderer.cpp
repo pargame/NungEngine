@@ -282,8 +282,9 @@ void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, con
         drawMesh(_solidPso.get(), _cubeMesh, 1.0f, floorModel, {0.32f, 0.36f, 0.42f});
 
         // Solid fighters: shared root = T(p) * R(yaw) for capsule body + child visor
+        const float fighterHeight = computeFighterHurtbox(Vec3{}, config.fighter).totalHeight();
         const Matrix4x4 visorLocal = Matrix4x4::multiply(
-            Matrix4x4::translation(0.0f, config.fighter.totalHeight() * 0.72f, config.fighter.capsuleRadius * 0.92f),
+            Matrix4x4::translation(0.0f, fighterHeight * 0.72f, config.fighter.capsuleRadius * 0.92f),
             Matrix4x4::scale(0.42f, 0.18f, 0.14f)
         );
 

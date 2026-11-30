@@ -27,14 +27,76 @@ bool testConfigLoadAndValidation(nung::SimConfig& outCfg) {
         return false;
     }
 
-    nung::SimConfig invalid = outCfg;
-    invalid.fighter.runSpeed = invalid.fighter.walkSpeed - 1.0f;
-    if (nung::validateSimConfig(invalid, err)) {
-        std::fprintf(stderr, "FAIL: validateSimConfig accepted runSpeed < walkSpeed\n");
-        return false;
-    }
+    auto expectInvalidStruct = [&](const char* label, auto mutate) {
+        nung::SimConfig bad = outCfg;
+        mutate(bad);
+        std::string e;
+        if (nung::validateSimConfig(bad, e)) {
+            std::fprintf(stderr, "FAIL: validateSimConfig unexpectedly accepted: %s\n", label);
+            return false;
+        }
+        return true;
+    };
 
-    std::printf("PASS [config-ssot]: loaded data/tuning/*.json & rejected invalid config\n");
+    if (!expectInvalidStruct("runSpeed < walkSpeed", [](auto& c) { c.fighter.runSpeed = c.fighter.walkSpeed - 1.0f; })) return false;
+    if (!expectInvalidStruct("hitstunFrames == 0", [](auto& c) { c.basicAttack.hitstunFrames = 0; })) return false;
+    if (!expectInvalidStruct("inputBufferWindowFrames == 0", [](auto& c) { c.fighter.inputBufferWindowFrames = 0; })) return false;
+    if (!expectInvalidStruct("totalFrames > 600", [](auto& c) { c.basicAttack.recoveryFrames = 600; })) return false;
+    if (!expectInvalidStruct("walkSpeed == inf", [](auto& c) { c.fighter.walkSpeed = INFINITY; })) return false;
+
+    const std::string validFighter = R"({
+        "capsuleRadius": 0.45, "capsuleHalfSegment": 0.30,
+        "walkSpeed": 5.5, "runSpeed": 9.5,
+        "airAccel": 18.0, "airMaxControlSpeed": 5.5,
+        "jumpVelY": 8.5, "gravity": -22.0,
+        "knockbackDragPerSec": 14.0, "arenaHalfExtent": 7.5,
+        "doubleTapWindowFrames": 12, "inputBufferWindowFrames": 6
+    })";
+    const std::string validAttacks = R"({
+        "basic": {
+            "startupFrames": 4, "activeFrames": 6, "recoveryFrames": 10,
+            "hitstopFrames": 4, "hitstunFrames": 16,
+            "hitboxForwardOffset": 0.95, "hitboxHeightOffset": 0.85,
+            "hitboxRadius": 0.62, "knockbackHorizontal": 10.5, "knockbackUpward": 5.2
+        }
+    })";
+
+    auto expectJsonReject = [&](const char* label, const std::string& fJson, const std::string& aJson) {
+        nung::SimConfig tmp{};
+        std::string e;
+        if (nung::loadSimConfigFromJsonStrings(fJson, aJson, tmp, e)) {
+            std::fprintf(stderr, "FAIL: JSON loader unexpectedly accepted: %s\n", label);
+            return false;
+        }
+        return true;
+    };
+
+    // Unknown key typo
+    std::string typoFighter = validFighter;
+    typoFighter.replace(typoFighter.find("walkSpeed"), 9, "walkSpeeed");
+    if (!expectJsonReject("unknown key typo", typoFighter, validAttacks)) return false;
+
+    // Float in integer field (4.7)
+    std::string floatIntAttacks = validAttacks;
+    floatIntAttacks.replace(floatIntAttacks.find("\"startupFrames\": 4"), 18, "\"startupFrames\": 4.7");
+    if (!expectJsonReject("float in integer field", validFighter, floatIntAttacks)) return false;
+
+    // uint8 out of range (300 and -1)
+    std::string overU8 = validFighter;
+    overU8.replace(overU8.find("\"doubleTapWindowFrames\": 12"), 27, "\"doubleTapWindowFrames\": 300");
+    if (!expectJsonReject("uint8 overflow 300", overU8, validAttacks)) return false;
+
+    std::string negU8 = validFighter;
+    negU8.replace(negU8.find("\"doubleTapWindowFrames\": 12"), 27, "\"doubleTapWindowFrames\": -1");
+    if (!expectJsonReject("uint8 negative -1", negU8, validAttacks)) return false;
+
+    // Non-finite float (1e39)
+    std::string infFloat = validFighter;
+    infFloat.replace(infFloat.find("\"walkSpeed\": 5.5"), 16, "\"walkSpeed\": 1e39");
+    if (!expectJsonReject("float overflow 1e39", infFloat, validAttacks)) return false;
+
+    std::printf("PASS [config-ssot]: strict JSON SSOT load, schema & bounds checks passed (cfgHash=0x%016" PRIx64 ")\n",
+                nung::hashSimConfig(outCfg));
     return true;
 }
 

@@ -6,9 +6,9 @@
 namespace nung {
 
 struct VerticalCapsule {
-    Vec3  base{};         // Feet position (y = ground contact)
-    float radius = 0.45f;
-    float halfSegment = 0.25f;
+    Vec3  base{};
+    float radius = 0.0f;
+    float halfSegment = 0.0f;
 
     constexpr float bottomY() const noexcept { return base.y + radius; }
     constexpr float topY() const noexcept { return base.y + radius + halfSegment * 2.0f; }
@@ -18,7 +18,7 @@ struct VerticalCapsule {
 
 struct Sphere {
     Vec3  center{};
-    float radius = 0.5f;
+    float radius = 0.0f;
 };
 
 inline bool capsuleOverlapsSphere(const VerticalCapsule& cap, const Sphere& sph) noexcept {

@@ -19,8 +19,6 @@ struct FighterSpec {
     float   arenaHalfExtent = 7.5f;
     uint8_t doubleTapWindowFrames = 12;
     uint8_t inputBufferWindowFrames = 6;
-
-    constexpr float totalHeight() const noexcept { return (capsuleRadius + capsuleHalfSegment) * 2.0f; }
 };
 
 struct AttackSpec {
@@ -35,8 +33,10 @@ struct AttackSpec {
     float    knockbackHorizontal = 10.5f;
     float    knockbackUpward = 5.2f;
 
-    constexpr uint16_t totalFrames() const noexcept {
-        return static_cast<uint16_t>(startupFrames + activeFrames + recoveryFrames);
+    constexpr uint32_t totalFrames() const noexcept {
+        return static_cast<uint32_t>(startupFrames) +
+               static_cast<uint32_t>(activeFrames) +
+               static_cast<uint32_t>(recoveryFrames);
     }
 };
 
@@ -47,7 +47,10 @@ struct SimConfig {
 
 SimConfig defaultSimConfig() noexcept;
 bool validateSimConfig(const SimConfig& config, std::string& outError);
+bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std::string& attacksJsonText,
+                                  SimConfig& outConfig, std::string& outError);
 bool loadSimConfigFromDir(const std::filesystem::path& tuningDir, SimConfig& outConfig, std::string& outError);
+uint64_t hashSimConfig(const SimConfig& config) noexcept;
 std::filesystem::path resolveDefaultTuningDir();
 
 } // namespace nung

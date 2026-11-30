@@ -11,7 +11,7 @@ EntityId allocEntity(SimState& state) noexcept {
     return EntityId{state.nextEntityIndex++, state.nextGeneration};
 }
 
-uint16_t lockedActionDuration(const FighterState& f, const SimConfig& config) noexcept {
+uint32_t lockedActionDuration(const FighterState& f, const SimConfig& config) noexcept {
     switch (f.action) {
         case FighterAction::Attack:  return config.basicAttack.totalFrames();
         case FighterAction::Hitstun: return f.hitstunDuration;
@@ -58,7 +58,7 @@ void updateInputBuffers(FighterState& f, uint16_t buttons, uint8_t bufferWindow)
 }
 
 void advanceLockedAction(FighterState& f, const SimConfig& config) noexcept {
-    const uint16_t duration = lockedActionDuration(f, config);
+    const uint32_t duration = lockedActionDuration(f, config);
     if (duration == 0) return;
     ++f.stateFrame;
     if (f.stateFrame >= duration) {

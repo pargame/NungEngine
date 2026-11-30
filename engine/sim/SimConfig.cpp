@@ -1,7 +1,12 @@
 #include "sim/SimConfig.hpp"
 
+#include <cmath>
+#include <cstring>
 #include <fstream>
+#include <initializer_list>
+#include <limits>
 #include <nlohmann/json.hpp>
+#include <sstream>
 
 namespace nung {
 
@@ -9,32 +14,102 @@ namespace {
 
 using json = nlohmann::json;
 
-bool parseJsonFile(const std::filesystem::path& path, json& outJson, std::string& outError) {
+constexpr uint32_t kMaxAttackTotalFrames = 600;
+
+bool readFileText(const std::filesystem::path& path, std::string& outText, std::string& outError) {
     std::ifstream ifs(path);
     if (!ifs.is_open()) {
         outError = "Failed to open tuning file: " + path.string();
         return false;
     }
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    outText = oss.str();
+    return true;
+}
+
+bool parseJsonText(const std::string& text, const char* label, json& outJson, std::string& outError) {
     try {
-        outJson = json::parse(ifs, nullptr, true, /*ignore_comments=*/true);
+        outJson = json::parse(text, nullptr, true, /*ignore_comments=*/true);
     } catch (const json::parse_error& e) {
-        outError = "JSON parse error in " + path.string() + ": " + e.what();
+        outError = std::string("JSON parse error in ") + label + ": " + e.what();
+        return false;
+    }
+    if (!outJson.is_object()) {
+        outError = std::string(label) + " root must be a JSON object";
         return false;
     }
     return true;
 }
 
-template <typename T>
-bool readOptional(const json& obj, const char* key, T& dst, std::string& outError, const char* fileLabel) {
-    auto it = obj.find(key);
-    if (it == obj.end()) return true;
-    try {
-        dst = it->get<T>();
-    } catch (const json::type_error& e) {
-        outError = std::string("Invalid type for '") + key + "' in " + fileLabel + ": " + e.what();
-        return false;
+bool rejectUnknownKeys(const json& obj, std::initializer_list<const char*> allowed,
+                       const char* label, std::string& outError) {
+    for (auto it = obj.begin(); it != obj.end(); ++it) {
+        bool found = false;
+        for (const char* k : allowed) {
+            if (it.key() == k) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            outError = std::string("Unknown key '") + it.key() + "' in " + label;
+            return false;
+        }
     }
     return true;
+}
+
+bool readRequiredFloat(const json& obj, const char* key, float& dst, const char* label, std::string& outError) {
+    auto it = obj.find(key);
+    if (it == obj.end()) {
+        outError = std::string("Missing required key '") + key + "' in " + label;
+        return false;
+    }
+    if (!it->is_number()) {
+        outError = std::string("Key '") + key + "' in " + label + " must be a number";
+        return false;
+    }
+    const double d = it->get<double>();
+    if (!std::isfinite(d) || std::fabs(d) > static_cast<double>(std::numeric_limits<float>::max())) {
+        outError = std::string("Key '") + key + "' in " + label + " must be a finite float";
+        return false;
+    }
+    dst = static_cast<float>(d);
+    return true;
+}
+
+template <typename UIntT>
+bool readRequiredUInt(const json& obj, const char* key, UIntT& dst, const char* label, std::string& outError) {
+    auto it = obj.find(key);
+    if (it == obj.end()) {
+        outError = std::string("Missing required key '") + key + "' in " + label;
+        return false;
+    }
+    if (!it->is_number_integer()) {
+        outError = std::string("Key '") + key + "' in " + label + " must be an integer";
+        return false;
+    }
+    const int64_t v = it->get<int64_t>();
+    if (v < 0 || v > static_cast<int64_t>(std::numeric_limits<UIntT>::max())) {
+        outError = std::string("Key '") + key + "' in " + label + " is out of range";
+        return false;
+    }
+    dst = static_cast<UIntT>(v);
+    return true;
+}
+
+void hashBytes(uint64_t& h, const void* data, size_t size) noexcept {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < size; ++i) {
+        h ^= static_cast<uint64_t>(p[i]);
+        h *= 1099511628211ULL;
+    }
+}
+
+template <typename T>
+void hashVal(uint64_t& h, const T& v) noexcept {
+    hashBytes(h, &v, sizeof(T));
 }
 
 } // namespace
@@ -45,74 +120,136 @@ SimConfig defaultSimConfig() noexcept {
 
 bool validateSimConfig(const SimConfig& c, std::string& outError) {
     const auto& f = c.fighter;
-    if (f.capsuleRadius <= 0.0f) { outError = "fighter.capsuleRadius must be > 0"; return false; }
-    if (f.capsuleHalfSegment < 0.0f) { outError = "fighter.capsuleHalfSegment must be >= 0"; return false; }
-    if (f.walkSpeed <= 0.0f) { outError = "fighter.walkSpeed must be > 0"; return false; }
-    if (f.runSpeed < f.walkSpeed) { outError = "fighter.runSpeed must be >= walkSpeed"; return false; }
-    if (f.airAccel < 0.0f) { outError = "fighter.airAccel must be >= 0"; return false; }
-    if (f.airMaxControlSpeed < 0.0f) { outError = "fighter.airMaxControlSpeed must be >= 0"; return false; }
-    if (f.jumpVelY <= 0.0f) { outError = "fighter.jumpVelY must be > 0"; return false; }
-    if (f.gravity >= 0.0f) { outError = "fighter.gravity must be < 0"; return false; }
-    if (f.knockbackDragPerSec < 0.0f) { outError = "fighter.knockbackDragPerSec must be >= 0"; return false; }
-    if (f.arenaHalfExtent <= 0.0f) { outError = "fighter.arenaHalfExtent must be > 0"; return false; }
+    auto finite = [](float v) { return std::isfinite(v); };
+
+    if (!finite(f.capsuleRadius) || f.capsuleRadius <= 0.0f) { outError = "fighter.capsuleRadius must be finite and > 0"; return false; }
+    if (!finite(f.capsuleHalfSegment) || f.capsuleHalfSegment < 0.0f) { outError = "fighter.capsuleHalfSegment must be finite and >= 0"; return false; }
+    if (!finite(f.walkSpeed) || f.walkSpeed <= 0.0f) { outError = "fighter.walkSpeed must be finite and > 0"; return false; }
+    if (!finite(f.runSpeed) || f.runSpeed < f.walkSpeed) { outError = "fighter.runSpeed must be finite and >= walkSpeed"; return false; }
+    if (!finite(f.airAccel) || f.airAccel < 0.0f) { outError = "fighter.airAccel must be finite and >= 0"; return false; }
+    if (!finite(f.airMaxControlSpeed) || f.airMaxControlSpeed < 0.0f) { outError = "fighter.airMaxControlSpeed must be finite and >= 0"; return false; }
+    if (!finite(f.jumpVelY) || f.jumpVelY <= 0.0f) { outError = "fighter.jumpVelY must be finite and > 0"; return false; }
+    if (!finite(f.gravity) || f.gravity >= 0.0f) { outError = "fighter.gravity must be finite and < 0"; return false; }
+    if (!finite(f.knockbackDragPerSec) || f.knockbackDragPerSec < 0.0f) { outError = "fighter.knockbackDragPerSec must be finite and >= 0"; return false; }
+    if (!finite(f.arenaHalfExtent) || f.arenaHalfExtent <= 0.0f) { outError = "fighter.arenaHalfExtent must be finite and > 0"; return false; }
+    if (f.inputBufferWindowFrames < 1) { outError = "fighter.inputBufferWindowFrames must be >= 1"; return false; }
 
     const auto& a = c.basicAttack;
     if (a.activeFrames == 0) { outError = "attacks.basic.activeFrames must be > 0"; return false; }
-    if (a.totalFrames() == 0) { outError = "attacks.basic.totalFrames must be > 0"; return false; }
-    if (a.hitboxRadius <= 0.0f) { outError = "attacks.basic.hitboxRadius must be > 0"; return false; }
-    if (a.knockbackHorizontal < 0.0f) { outError = "attacks.basic.knockbackHorizontal must be >= 0"; return false; }
-    if (a.knockbackUpward < 0.0f) { outError = "attacks.basic.knockbackUpward must be >= 0"; return false; }
+    if (a.hitstunFrames == 0) { outError = "attacks.basic.hitstunFrames must be > 0"; return false; }
+    const uint32_t total = a.totalFrames();
+    if (total == 0 || total > kMaxAttackTotalFrames) {
+        outError = "attacks.basic totalFrames must be in [1, 600]";
+        return false;
+    }
+    if (!finite(a.hitboxForwardOffset)) { outError = "attacks.basic.hitboxForwardOffset must be finite"; return false; }
+    if (!finite(a.hitboxHeightOffset)) { outError = "attacks.basic.hitboxHeightOffset must be finite"; return false; }
+    if (!finite(a.hitboxRadius) || a.hitboxRadius <= 0.0f) { outError = "attacks.basic.hitboxRadius must be finite and > 0"; return false; }
+    if (!finite(a.knockbackHorizontal) || a.knockbackHorizontal < 0.0f) { outError = "attacks.basic.knockbackHorizontal must be finite and >= 0"; return false; }
+    if (!finite(a.knockbackUpward) || a.knockbackUpward < 0.0f) { outError = "attacks.basic.knockbackUpward must be finite and >= 0"; return false; }
     return true;
 }
 
-bool loadSimConfigFromDir(const std::filesystem::path& tuningDir, SimConfig& outConfig, std::string& outError) {
-    SimConfig cfg = defaultSimConfig();
-
+bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std::string& attacksJsonText,
+                                  SimConfig& outConfig, std::string& outError) {
     json fighterJson;
-    if (!parseJsonFile(tuningDir / "fighter.json", fighterJson, outError)) return false;
-    if (!fighterJson.is_object()) {
-        outError = "fighter.json root must be a JSON object";
+    if (!parseJsonText(fighterJsonText, "fighter.json", fighterJson, outError)) return false;
+
+    if (!rejectUnknownKeys(fighterJson, {
+            "capsuleRadius", "capsuleHalfSegment", "walkSpeed", "runSpeed",
+            "airAccel", "airMaxControlSpeed", "jumpVelY", "gravity",
+            "knockbackDragPerSec", "arenaHalfExtent", "doubleTapWindowFrames",
+            "inputBufferWindowFrames"
+        }, "fighter.json", outError)) {
         return false;
     }
 
+    SimConfig cfg{};
     auto& f = cfg.fighter;
-    if (!readOptional(fighterJson, "capsuleRadius", f.capsuleRadius, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "capsuleHalfSegment", f.capsuleHalfSegment, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "walkSpeed", f.walkSpeed, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "runSpeed", f.runSpeed, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "airAccel", f.airAccel, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "airMaxControlSpeed", f.airMaxControlSpeed, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "jumpVelY", f.jumpVelY, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "gravity", f.gravity, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "knockbackDragPerSec", f.knockbackDragPerSec, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "arenaHalfExtent", f.arenaHalfExtent, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "doubleTapWindowFrames", f.doubleTapWindowFrames, outError, "fighter.json")) return false;
-    if (!readOptional(fighterJson, "inputBufferWindowFrames", f.inputBufferWindowFrames, outError, "fighter.json")) return false;
+    if (!readRequiredFloat(fighterJson, "capsuleRadius", f.capsuleRadius, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "capsuleHalfSegment", f.capsuleHalfSegment, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "walkSpeed", f.walkSpeed, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "runSpeed", f.runSpeed, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "airAccel", f.airAccel, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "airMaxControlSpeed", f.airMaxControlSpeed, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "jumpVelY", f.jumpVelY, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "gravity", f.gravity, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "knockbackDragPerSec", f.knockbackDragPerSec, "fighter.json", outError)) return false;
+    if (!readRequiredFloat(fighterJson, "arenaHalfExtent", f.arenaHalfExtent, "fighter.json", outError)) return false;
+    if (!readRequiredUInt(fighterJson, "doubleTapWindowFrames", f.doubleTapWindowFrames, "fighter.json", outError)) return false;
+    if (!readRequiredUInt(fighterJson, "inputBufferWindowFrames", f.inputBufferWindowFrames, "fighter.json", outError)) return false;
 
     json attacksJson;
-    if (!parseJsonFile(tuningDir / "attacks.json", attacksJson, outError)) return false;
-    if (!attacksJson.is_object() || !attacksJson.contains("basic") || !attacksJson["basic"].is_object()) {
+    if (!parseJsonText(attacksJsonText, "attacks.json", attacksJson, outError)) return false;
+    if (!rejectUnknownKeys(attacksJson, {"basic"}, "attacks.json", outError)) return false;
+    if (!attacksJson.contains("basic") || !attacksJson["basic"].is_object()) {
         outError = "attacks.json must contain a 'basic' object";
         return false;
     }
 
     const auto& basic = attacksJson["basic"];
+    if (!rejectUnknownKeys(basic, {
+            "startupFrames", "activeFrames", "recoveryFrames", "hitstopFrames",
+            "hitstunFrames", "hitboxForwardOffset", "hitboxHeightOffset",
+            "hitboxRadius", "knockbackHorizontal", "knockbackUpward"
+        }, "attacks.json:basic", outError)) {
+        return false;
+    }
+
     auto& a = cfg.basicAttack;
-    if (!readOptional(basic, "startupFrames", a.startupFrames, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "activeFrames", a.activeFrames, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "recoveryFrames", a.recoveryFrames, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "hitstopFrames", a.hitstopFrames, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "hitstunFrames", a.hitstunFrames, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "hitboxForwardOffset", a.hitboxForwardOffset, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "hitboxHeightOffset", a.hitboxHeightOffset, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "hitboxRadius", a.hitboxRadius, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "knockbackHorizontal", a.knockbackHorizontal, outError, "attacks.json")) return false;
-    if (!readOptional(basic, "knockbackUpward", a.knockbackUpward, outError, "attacks.json")) return false;
+    if (!readRequiredUInt(basic, "startupFrames", a.startupFrames, "attacks.json:basic", outError)) return false;
+    if (!readRequiredUInt(basic, "activeFrames", a.activeFrames, "attacks.json:basic", outError)) return false;
+    if (!readRequiredUInt(basic, "recoveryFrames", a.recoveryFrames, "attacks.json:basic", outError)) return false;
+    if (!readRequiredUInt(basic, "hitstopFrames", a.hitstopFrames, "attacks.json:basic", outError)) return false;
+    if (!readRequiredUInt(basic, "hitstunFrames", a.hitstunFrames, "attacks.json:basic", outError)) return false;
+    if (!readRequiredFloat(basic, "hitboxForwardOffset", a.hitboxForwardOffset, "attacks.json:basic", outError)) return false;
+    if (!readRequiredFloat(basic, "hitboxHeightOffset", a.hitboxHeightOffset, "attacks.json:basic", outError)) return false;
+    if (!readRequiredFloat(basic, "hitboxRadius", a.hitboxRadius, "attacks.json:basic", outError)) return false;
+    if (!readRequiredFloat(basic, "knockbackHorizontal", a.knockbackHorizontal, "attacks.json:basic", outError)) return false;
+    if (!readRequiredFloat(basic, "knockbackUpward", a.knockbackUpward, "attacks.json:basic", outError)) return false;
 
     if (!validateSimConfig(cfg, outError)) return false;
 
     outConfig = cfg;
     return true;
+}
+
+bool loadSimConfigFromDir(const std::filesystem::path& tuningDir, SimConfig& outConfig, std::string& outError) {
+    std::string fighterText;
+    std::string attacksText;
+    if (!readFileText(tuningDir / "fighter.json", fighterText, outError)) return false;
+    if (!readFileText(tuningDir / "attacks.json", attacksText, outError)) return false;
+    return loadSimConfigFromJsonStrings(fighterText, attacksText, outConfig, outError);
+}
+
+uint64_t hashSimConfig(const SimConfig& c) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    const auto& f = c.fighter;
+    hashVal(h, f.capsuleRadius);
+    hashVal(h, f.capsuleHalfSegment);
+    hashVal(h, f.walkSpeed);
+    hashVal(h, f.runSpeed);
+    hashVal(h, f.airAccel);
+    hashVal(h, f.airMaxControlSpeed);
+    hashVal(h, f.jumpVelY);
+    hashVal(h, f.gravity);
+    hashVal(h, f.knockbackDragPerSec);
+    hashVal(h, f.arenaHalfExtent);
+    hashVal(h, f.doubleTapWindowFrames);
+    hashVal(h, f.inputBufferWindowFrames);
+
+    const auto& a = c.basicAttack;
+    hashVal(h, a.startupFrames);
+    hashVal(h, a.activeFrames);
+    hashVal(h, a.recoveryFrames);
+    hashVal(h, a.hitstopFrames);
+    hashVal(h, a.hitstunFrames);
+    hashVal(h, a.hitboxForwardOffset);
+    hashVal(h, a.hitboxHeightOffset);
+    hashVal(h, a.hitboxRadius);
+    hashVal(h, a.knockbackHorizontal);
+    hashVal(h, a.knockbackUpward);
+    return h;
 }
 
 std::filesystem::path resolveDefaultTuningDir() {
