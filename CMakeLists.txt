@@ -19,21 +19,28 @@ target_include_directories(nung_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/engi
 
 add_library(nung_sim STATIC
     engine/sim/Sim.cpp
+    engine/sim/Combat.cpp
+    engine/sim/SimSerialize.cpp
 )
 target_link_libraries(nung_sim PUBLIC nung_core)
+
+add_library(nung_bot STATIC
+    engine/sim/ScriptedBot.cpp
+)
+target_link_libraries(nung_bot PUBLIC nung_sim)
 
 # 2. Headless Server & Tests
 add_executable(nung_server
     apps/server/main.cpp
 )
-target_link_libraries(nung_server PRIVATE nung_sim)
+target_link_libraries(nung_server PRIVATE nung_bot)
 
 enable_testing()
 add_executable(nung_tests
     tests/sim_hash_test.cpp
 )
-target_link_libraries(nung_tests PRIVATE nung_sim)
-add_test(NAME sim_save_restore_resim_hash COMMAND nung_tests)
+target_link_libraries(nung_tests PRIVATE nung_bot)
+add_test(NAME sim_combat_and_hash COMMAND nung_tests)
 
 # 3. Client (macOS Metal RHI v1 + SDL3)
 if(APPLE)
@@ -46,9 +53,6 @@ if(APPLE)
 
     add_library(nung_rhi_metal STATIC
         engine/rhi/metal/MetalRhi.mm
-    )
-    target_include_directories(nung_rhi_metal PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/engine"
     )
     target_include_directories(nung_rhi_metal PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi/metal"

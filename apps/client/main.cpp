@@ -12,9 +12,14 @@
 #include "core/Types.hpp"
 #include "rhi/Rhi.hpp"
 #include "rhi/SceneGeometry.hpp"
+#include "sim/Combat.hpp"
 #include "sim/SimState.hpp"
 
 namespace {
+
+constexpr std::array<float, 3> kHitstunColor = {1.0f, 0.85f, 0.20f};
+constexpr std::array<float, 3> kHurtboxColor = {0.25f, 0.95f, 0.45f};
+constexpr std::array<float, 3> kHitboxColor  = {1.0f, 0.15f, 0.15f};
 
 std::unique_ptr<rhi::ITexture> createDepthTexture(rhi::IDevice* device, uint32_t w, uint32_t h) {
     rhi::TextureDesc d{};
@@ -27,14 +32,6 @@ std::unique_ptr<rhi::ITexture> createDepthTexture(rhi::IDevice* device, uint32_t
     d.memoryless = true;
     d.debugName = "ArenaDepth";
     return device->createTexture(d);
-}
-
-Vec3 lerpVec3(const Vec3& a, const Vec3& b, float t) noexcept {
-    return {
-        a.x + (b.x - a.x) * t,
-        a.y + (b.y - a.y) * t,
-        a.z + (b.z - a.z) * t
-    };
 }
 
 nung::InputFrame pollLocalInput() {
@@ -54,6 +51,31 @@ nung::InputFrame pollLocalInput() {
     return in;
 }
 
+rhi::PipelineDesc makeScenePipelineDesc(rhi::TextureFormat colorFormat, bool wireframe) {
+    rhi::PipelineDesc d{};
+    d.passKind = rhi::ShaderPassKind::Scene;
+    d.colorFormat = colorFormat;
+    d.depthFormat = rhi::TextureFormat::Depth32F;
+    d.hasDepth = true;
+    d.sampleCount = 1;
+    d.cullMode = wireframe ? rhi::CullMode::None : rhi::CullMode::Back;
+    d.fillMode = wireframe ? rhi::FillMode::Wireframe : rhi::FillMode::Solid;
+    d.depthTest = true;
+    d.depthWrite = !wireframe;
+    d.blendEnable = false;
+    return d;
+}
+
+Vec3 interpolatedFighterPos(const nung::SimState& prevSim, const nung::SimState& currSim,
+                            uint32_t slot, float alpha) noexcept {
+    const auto& curr = currSim.fighters[slot];
+    const auto& prev = prevSim.fighters[slot];
+    if (prev.active && prev.id == curr.id) {
+        return Vec3::lerp(prev.pos, curr.pos, alpha);
+    }
+    return curr.pos;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -66,7 +88,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "NungEngine — M1a-1 Arena (WASD Move, Space Jump)",
+        "NungEngine — M1a-2 Combat (WASD Move, Space Jump, J Attack, H Hurtbox)",
         1280, 720,
         SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -82,18 +104,9 @@ int main(int argc, char** argv) {
     auto cubeIB = device->createBuffer(rhi::BufferUsage::Index, kCubeIndices.data(),
                                        kCubeIndices.size() * sizeof(uint16_t));
 
-    rhi::PipelineDesc solidDesc{};
-    solidDesc.passKind = rhi::ShaderPassKind::Scene;
-    solidDesc.colorFormat = device->swapchain()->format();
-    solidDesc.depthFormat = rhi::TextureFormat::Depth32F;
-    solidDesc.hasDepth = true;
-    solidDesc.sampleCount = 1;
-    solidDesc.cullMode = rhi::CullMode::Back;
-    solidDesc.fillMode = rhi::FillMode::Solid;
-    solidDesc.depthTest = true;
-    solidDesc.depthWrite = true;
-    solidDesc.blendEnable = false;
-    auto solidPso = device->createPipeline(solidDesc);
+    const rhi::TextureFormat swapFmt = device->swapchain()->format();
+    auto solidPso = device->createPipeline(makeScenePipelineDesc(swapFmt, false));
+    auto wirePso = device->createPipeline(makeScenePipelineDesc(swapFmt, true));
 
     uint32_t fbW = device->swapchain()->width();
     uint32_t fbH = device->swapchain()->height();
@@ -101,8 +114,9 @@ int main(int argc, char** argv) {
 
     nung::SimState currSim = nung::createInitialSimState();
     nung::SimState prevSim = currSim;
-    nung::EntityId viewerEntityId = currSim.fighters[0].id;
+    const nung::EntityId viewerEntityId = currSim.fighters[0].id;
     nung::PresentationEventQueue eventQueue{};
+    bool showHurtboxes = true;
 
     uint64_t lastCounter = SDL_GetPerformanceCounter();
     const double perfFreq = static_cast<double>(SDL_GetPerformanceFrequency());
@@ -114,8 +128,12 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) {
                 running = false;
-            } else if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_ESCAPE) {
-                running = false;
+            } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+                if (ev.key.key == SDLK_ESCAPE) {
+                    running = false;
+                } else if (ev.key.key == SDLK_H && !ev.key.repeat) {
+                    showHurtboxes = !showHurtboxes;
+                }
             } else if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 int nw = 0, nh = 0;
                 SDL_GetWindowSizeInPixels(window, &nw, &nh);
@@ -130,16 +148,16 @@ int main(int argc, char** argv) {
         }
 
         const uint64_t now = SDL_GetPerformanceCounter();
-        double frameDt = static_cast<double>(now - lastCounter) / perfFreq;
+        const double frameDt = static_cast<double>(now - lastCounter) / perfFreq;
         lastCounter = now;
         accumulator = std::min(accumulator + frameDt, nung::kFixedDt * 4.0);
 
+        eventQueue.clear();
         while (accumulator >= nung::kFixedDt) {
             prevSim = currSim;
             nung::TickInputs tickInputs{};
             tickInputs.slots[0].frame = pollLocalInput();
             tickInputs.slots[1].frame = {};
-            eventQueue.clear();
             currSim = nung::step(prevSim, tickInputs, &eventQueue);
             accumulator -= nung::kFixedDt;
         }
@@ -165,14 +183,13 @@ int main(int argc, char** argv) {
 
             cmd->setViewport(0.0f, 0.0f, static_cast<float>(fbW), static_cast<float>(fbH));
             cmd->setScissor(0, 0, fbW, fbH);
-            cmd->setPipeline(solidPso.get());
             cmd->setVertexBuffer(cubeVB.get());
             cmd->setIndexBuffer(cubeIB.get());
 
             Vec3 focus{0.0f, 0.5f, 0.0f};
             if (const auto* vCurr = nung::findFighterById(currSim, viewerEntityId)) {
                 const auto* vPrev = nung::findFighterById(prevSim, viewerEntityId);
-                Vec3 vp = vPrev ? lerpVec3(vPrev->pos, vCurr->pos, alpha) : vCurr->pos;
+                const Vec3 vp = vPrev ? Vec3::lerp(vPrev->pos, vCurr->pos, alpha) : vCurr->pos;
                 focus = {vp.x * 0.35f, 0.5f, vp.z * 0.35f};
             }
 
@@ -182,16 +199,18 @@ int main(int argc, char** argv) {
             const Matrix4x4 proj = Matrix4x4::perspective(45.0f * 3.14159265f / 180.0f, aspect, 0.1f, 100.0f);
             const Vec3 lightDir = Vec3{0.45f, 0.85f, 0.4f}.normalized();
 
-            auto drawBox = [&](const Vec3& center, const Vec3& size, float yaw, const std::array<float, 3>& rgb) {
+            auto drawBox = [&](rhi::IPipelineState* pso, float shadingMode, const Vec3& center,
+                               const Vec3& size, float yaw, const std::array<float, 3>& rgb) {
+                cmd->setPipeline(pso);
                 SceneUniforms u{};
-                Matrix4x4 s = Matrix4x4::scale(size.x, size.y, size.z);
-                Matrix4x4 r = Matrix4x4::rotationY(yaw);
-                Matrix4x4 t = Matrix4x4::translation(center.x, center.y, center.z);
+                const Matrix4x4 s = Matrix4x4::scale(size.x, size.y, size.z);
+                const Matrix4x4 r = Matrix4x4::rotationY(yaw);
+                const Matrix4x4 t = Matrix4x4::translation(center.x, center.y, center.z);
                 u.modelMatrix = Matrix4x4::multiply(t, Matrix4x4::multiply(r, s));
                 u.viewMatrix = view;
                 u.projectionMatrix = proj;
                 u.lightDirIntensity = {lightDir.x, lightDir.y, lightDir.z, 1.15f};
-                u.cameraPosMode = {camPos.x, camPos.y, camPos.z, 1.0f};
+                u.cameraPosMode = {camPos.x, camPos.y, camPos.z, shadingMode};
                 u.materialParams = {0.5f, 0.0f, 1.0f, 1.0f};
                 u.colorOverride = {rgb[0], rgb[1], rgb[2], 1.0f};
                 cmd->setUniform(&u, sizeof(u));
@@ -199,9 +218,8 @@ int main(int argc, char** argv) {
             };
 
             // Arena floor
-            drawBox({0.0f, -0.25f, 0.0f}, {16.0f, 0.5f, 16.0f}, 0.0f, {0.32f, 0.36f, 0.42f});
+            drawBox(solidPso.get(), 1.0f, {0.0f, -0.25f, 0.0f}, {16.0f, 0.5f, 16.0f}, 0.0f, {0.32f, 0.36f, 0.42f});
 
-            // Active fighters
             const std::array<std::array<float, 3>, nung::kMaxPlayers> kSlotColors = {{
                 {0.20f, 0.55f, 0.95f},
                 {0.95f, 0.48f, 0.18f},
@@ -209,12 +227,51 @@ int main(int argc, char** argv) {
                 {0.85f, 0.30f, 0.85f},
             }};
 
+            // Solid fighters (AABB-aligned body + small front visor showing facingYaw)
             for (uint32_t i = 0; i < nung::kMaxPlayers; ++i) {
                 const auto& curr = currSim.fighters[i];
                 if (!curr.active) continue;
-                const auto& prev = prevSim.fighters[i];
-                Vec3 p = (prev.active && prev.id == curr.id) ? lerpVec3(prev.pos, curr.pos, alpha) : curr.pos;
-                drawBox(p, {0.9f, 1.0f, 0.9f}, curr.facingYaw, kSlotColors[i]);
+                const Vec3 p = interpolatedFighterPos(prevSim, currSim, i, alpha);
+
+                std::array<float, 3> color = kSlotColors[i];
+                if (curr.action == nung::FighterAction::Hitstun) {
+                    color = kHitstunColor;
+                } else if (curr.action == nung::FighterAction::Attack) {
+                    color = {
+                        std::min(1.0f, color[0] + 0.25f),
+                        std::min(1.0f, color[1] + 0.25f),
+                        std::min(1.0f, color[2] + 0.25f)
+                    };
+                }
+
+                const nung::Box3 hurt = nung::computeFighterHurtbox(p);
+                drawBox(solidPso.get(), 1.0f, hurt.center, hurt.size, 0.0f, color);
+
+                const Vec3 fwd = nung::forwardFromYaw(curr.facingYaw);
+                const Vec3 visorPos = {p.x + fwd.x * 0.46f, p.y + 0.22f, p.z + fwd.z * 0.46f};
+                drawBox(solidPso.get(), 1.0f, visorPos, {0.42f, 0.18f, 0.14f}, curr.facingYaw, {0.95f, 0.97f, 1.0f});
+            }
+
+            // Wireframe combat debug overlays (interpolated AABB, exact match with collision boxes)
+            for (uint32_t i = 0; i < nung::kMaxPlayers; ++i) {
+                const auto& curr = currSim.fighters[i];
+                if (!curr.active) continue;
+                const Vec3 p = interpolatedFighterPos(prevSim, currSim, i, alpha);
+
+                if (showHurtboxes) {
+                    const nung::Box3 hurt = nung::computeFighterHurtbox(p);
+                    const auto& hurtColor = (curr.action == nung::FighterAction::Hitstun)
+                                                ? kHitstunColor
+                                                : kHurtboxColor;
+                    drawBox(wirePso.get(), 0.0f, hurt.center,
+                            {hurt.size.x + 0.04f, hurt.size.y + 0.04f, hurt.size.z + 0.04f},
+                            0.0f, hurtColor);
+                }
+
+                nung::Box3 hitbox{};
+                if (nung::computeActiveHitbox(curr, p, hitbox)) {
+                    drawBox(wirePso.get(), 0.0f, hitbox.center, hitbox.size, 0.0f, kHitboxColor);
+                }
             }
 
             cmd->endRenderPass();

@@ -30,6 +30,14 @@ struct Vec3 {
         if (len <= 1e-6f) return {0.0f, 0.0f, 1.0f};
         return {x / len, y / len, z / len};
     }
+
+    static constexpr Vec3 lerp(const Vec3& a, const Vec3& b, float t) noexcept {
+        return {
+            a.x + (b.x - a.x) * t,
+            a.y + (b.y - a.y) * t,
+            a.z + (b.z - a.z) * t
+        };
+    }
 };
 
 struct alignas(16) Matrix4x4 {
