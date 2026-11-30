@@ -15,7 +15,7 @@ int main() {
         return 1;
     }
 
-    const nung::SimState state = nung::runScriptedTicks(nung::createInitialSimState(), 0, 90, config);
+    const nung::SimState state = nung::runScriptedTicks(nung::createInitialSimState(config), 0, 90, config);
     const uint64_t finalHash = nung::hashSimState(state);
     std::printf(
         "nung_server headless 90 ticks | tuning=%s | cfgHash=0x%016" PRIx64 " | simHash=0x%016" PRIx64 " | p0=(%.2f, %.2f, %.2f) | p1=(%.2f, %.2f, %.2f)\n",

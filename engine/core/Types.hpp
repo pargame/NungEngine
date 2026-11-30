@@ -6,7 +6,8 @@
 
 namespace nung {
 
-inline constexpr uint32_t kMaxPlayers = 4;
+// 엔진 슬롯 상한. 실제 인원은 모드 데이터(mode.json spawns)가 정한다.
+inline constexpr uint32_t kMaxPlayers = 16;
 inline constexpr double kFixedDt = 1.0 / 60.0;
 inline constexpr float kFixedDtF = 1.0f / 60.0f;
 

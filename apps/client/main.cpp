@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     auto device = rhi::createMetalDevice(window, {});
     nung::ArenaRenderer renderer(device.get(), config);
 
-    nung::SimState currSim = nung::createInitialSimState();
+    nung::SimState currSim = nung::createInitialSimState(config);
     nung::SimState prevSim = currSim;
     const nung::EntityId viewerEntityId = currSim.fighters[0].id;
     nung::PresentationEventQueue eventQueue{};

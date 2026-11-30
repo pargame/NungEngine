@@ -147,11 +147,29 @@ bool validateSimConfig(const SimConfig& c, std::string& outError) {
     if (!finite(a.hitboxRadius) || a.hitboxRadius <= 0.0f) { outError = "attacks.basic.hitboxRadius must be finite and > 0"; return false; }
     if (!finite(a.knockbackHorizontal) || a.knockbackHorizontal < 0.0f) { outError = "attacks.basic.knockbackHorizontal must be finite and >= 0"; return false; }
     if (!finite(a.knockbackUpward) || a.knockbackUpward < 0.0f) { outError = "attacks.basic.knockbackUpward must be finite and >= 0"; return false; }
+
+    const auto& m = c.mode;
+    if (m.playerCount < 1 || m.playerCount > kMaxPlayers) {
+        outError = "mode.spawns count must be in [1, " + std::to_string(kMaxPlayers) + "]";
+        return false;
+    }
+    for (uint32_t i = 0; i < m.playerCount; ++i) {
+        const SpawnSpec& s = m.spawns[i];
+        if (!finite(s.x) || !finite(s.z) ||
+            std::fabs(s.x) > f.arenaHalfExtent || std::fabs(s.z) > f.arenaHalfExtent) {
+            outError = "mode.spawns[" + std::to_string(i) + "] must be finite and inside the arena";
+            return false;
+        }
+        if (s.facingDir8 < 0 || s.facingDir8 > 7) {
+            outError = "mode.spawns[" + std::to_string(i) + "].facingDir8 must be in [0, 7]";
+            return false;
+        }
+    }
     return true;
 }
 
 bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std::string& attacksJsonText,
-                                  SimConfig& outConfig, std::string& outError) {
+                                  const std::string& modeJsonText, SimConfig& outConfig, std::string& outError) {
     json fighterJson;
     if (!parseJsonText(fighterJsonText, "fighter.json", fighterJson, outError)) return false;
 
@@ -208,6 +226,35 @@ bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std:
     if (!readRequiredFloat(basic, "knockbackHorizontal", a.knockbackHorizontal, "attacks.json:basic", outError)) return false;
     if (!readRequiredFloat(basic, "knockbackUpward", a.knockbackUpward, "attacks.json:basic", outError)) return false;
 
+    json modeJson;
+    if (!parseJsonText(modeJsonText, "mode.json", modeJson, outError)) return false;
+    if (!rejectUnknownKeys(modeJson, {"spawns"}, "mode.json", outError)) return false;
+    auto spawnsIt = modeJson.find("spawns");
+    if (spawnsIt == modeJson.end() || !spawnsIt->is_array()) {
+        outError = "mode.json must contain a 'spawns' array";
+        return false;
+    }
+    if (spawnsIt->empty() || spawnsIt->size() > kMaxPlayers) {
+        outError = "mode.json spawns count must be in [1, " + std::to_string(kMaxPlayers) + "]";
+        return false;
+    }
+    auto& m = cfg.mode;
+    m.playerCount = static_cast<uint8_t>(spawnsIt->size());
+    m.spawns = {};
+    for (size_t i = 0; i < spawnsIt->size(); ++i) {
+        const auto& sj = (*spawnsIt)[i];
+        const std::string label = "mode.json:spawns[" + std::to_string(i) + "]";
+        if (!sj.is_object()) {
+            outError = label + " must be an object";
+            return false;
+        }
+        if (!rejectUnknownKeys(sj, {"x", "z", "facingDir8"}, label.c_str(), outError)) return false;
+        SpawnSpec& s = m.spawns[i];
+        if (!readRequiredFloat(sj, "x", s.x, label.c_str(), outError)) return false;
+        if (!readRequiredFloat(sj, "z", s.z, label.c_str(), outError)) return false;
+        if (!readRequiredUInt(sj, "facingDir8", s.facingDir8, label.c_str(), outError)) return false;
+    }
+
     if (!validateSimConfig(cfg, outError)) return false;
 
     outConfig = cfg;
@@ -217,9 +264,11 @@ bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std:
 bool loadSimConfigFromDir(const std::filesystem::path& tuningDir, SimConfig& outConfig, std::string& outError) {
     std::string fighterText;
     std::string attacksText;
+    std::string modeText;
     if (!readFileText(tuningDir / "fighter.json", fighterText, outError)) return false;
     if (!readFileText(tuningDir / "attacks.json", attacksText, outError)) return false;
-    return loadSimConfigFromJsonStrings(fighterText, attacksText, outConfig, outError);
+    if (!readFileText(tuningDir / "mode.json", modeText, outError)) return false;
+    return loadSimConfigFromJsonStrings(fighterText, attacksText, modeText, outConfig, outError);
 }
 
 uint64_t hashSimConfig(const SimConfig& c) noexcept {
@@ -249,6 +298,14 @@ uint64_t hashSimConfig(const SimConfig& c) noexcept {
     hashVal(h, a.hitboxRadius);
     hashVal(h, a.knockbackHorizontal);
     hashVal(h, a.knockbackUpward);
+
+    const auto& m = c.mode;
+    hashVal(h, m.playerCount);
+    for (uint32_t i = 0; i < m.playerCount && i < kMaxPlayers; ++i) {
+        hashVal(h, m.spawns[i].x);
+        hashVal(h, m.spawns[i].z);
+        hashVal(h, m.spawns[i].facingDir8);
+    }
     return h;
 }
 

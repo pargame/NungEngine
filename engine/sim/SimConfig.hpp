@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include "core/Types.hpp"
 
 namespace nung {
 
@@ -40,15 +42,28 @@ struct AttackSpec {
     }
 };
 
+struct SpawnSpec {
+    float  x = 0.0f;
+    float  z = 0.0f;
+    int8_t facingDir8 = 0;
+};
+
+// 인원은 spawns 개수로 정해지며 kMaxPlayers를 넘을 수 없다.
+struct ModeSpec {
+    uint8_t playerCount = 2;
+    std::array<SpawnSpec, kMaxPlayers> spawns{{{-2.2f, 0.0f, 2}, {2.2f, 0.0f, 6}}};
+};
+
 struct SimConfig {
     FighterSpec fighter{};
     AttackSpec  basicAttack{};
+    ModeSpec    mode{};
 };
 
 SimConfig defaultSimConfig() noexcept;
 bool validateSimConfig(const SimConfig& config, std::string& outError);
 bool loadSimConfigFromJsonStrings(const std::string& fighterJsonText, const std::string& attacksJsonText,
-                                  SimConfig& outConfig, std::string& outError);
+                                  const std::string& modeJsonText, SimConfig& outConfig, std::string& outError);
 bool loadSimConfigFromDir(const std::filesystem::path& tuningDir, SimConfig& outConfig, std::string& outError);
 uint64_t hashSimConfig(const SimConfig& config) noexcept;
 std::filesystem::path resolveDefaultTuningDir();

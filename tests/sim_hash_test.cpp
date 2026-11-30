@@ -43,6 +43,10 @@ bool testConfigLoadAndValidation(nung::SimConfig& outCfg) {
     if (!expectInvalidStruct("inputBufferWindowFrames == 0", [](auto& c) { c.fighter.inputBufferWindowFrames = 0; })) return false;
     if (!expectInvalidStruct("totalFrames > 600", [](auto& c) { c.basicAttack.recoveryFrames = 600; })) return false;
     if (!expectInvalidStruct("walkSpeed == inf", [](auto& c) { c.fighter.walkSpeed = INFINITY; })) return false;
+    if (!expectInvalidStruct("playerCount == 0", [](auto& c) { c.mode.playerCount = 0; })) return false;
+    if (!expectInvalidStruct("playerCount > kMaxPlayers", [](auto& c) { c.mode.playerCount = nung::kMaxPlayers + 1; })) return false;
+    if (!expectInvalidStruct("spawn outside arena", [](auto& c) { c.mode.spawns[0].x = c.fighter.arenaHalfExtent + 1.0f; })) return false;
+    if (!expectInvalidStruct("spawn facingDir8 == 8", [](auto& c) { c.mode.spawns[0].facingDir8 = 8; })) return false;
 
     const std::string validFighter = R"({
         "capsuleRadius": 0.45, "capsuleHalfSegment": 0.30,
@@ -61,10 +65,18 @@ bool testConfigLoadAndValidation(nung::SimConfig& outCfg) {
         }
     })";
 
-    auto expectJsonReject = [&](const char* label, const std::string& fJson, const std::string& aJson) {
+    const std::string validMode = R"({
+        "spawns": [
+            { "x": -2.2, "z": 0.0, "facingDir8": 2 },
+            { "x":  2.2, "z": 0.0, "facingDir8": 6 }
+        ]
+    })";
+
+    auto expectJsonReject = [&](const char* label, const std::string& fJson, const std::string& aJson,
+                                const std::string& mJson) {
         nung::SimConfig tmp{};
         std::string e;
-        if (nung::loadSimConfigFromJsonStrings(fJson, aJson, tmp, e)) {
+        if (nung::loadSimConfigFromJsonStrings(fJson, aJson, mJson, tmp, e)) {
             std::fprintf(stderr, "FAIL: JSON loader unexpectedly accepted: %s\n", label);
             return false;
         }
@@ -74,26 +86,44 @@ bool testConfigLoadAndValidation(nung::SimConfig& outCfg) {
     // Unknown key typo
     std::string typoFighter = validFighter;
     typoFighter.replace(typoFighter.find("walkSpeed"), 9, "walkSpeeed");
-    if (!expectJsonReject("unknown key typo", typoFighter, validAttacks)) return false;
+    if (!expectJsonReject("unknown key typo", typoFighter, validAttacks, validMode)) return false;
 
     // Float in integer field (4.7)
     std::string floatIntAttacks = validAttacks;
     floatIntAttacks.replace(floatIntAttacks.find("\"startupFrames\": 4"), 18, "\"startupFrames\": 4.7");
-    if (!expectJsonReject("float in integer field", validFighter, floatIntAttacks)) return false;
+    if (!expectJsonReject("float in integer field", validFighter, floatIntAttacks, validMode)) return false;
 
     // uint8 out of range (300 and -1)
     std::string overU8 = validFighter;
     overU8.replace(overU8.find("\"doubleTapWindowFrames\": 12"), 27, "\"doubleTapWindowFrames\": 300");
-    if (!expectJsonReject("uint8 overflow 300", overU8, validAttacks)) return false;
+    if (!expectJsonReject("uint8 overflow 300", overU8, validAttacks, validMode)) return false;
 
     std::string negU8 = validFighter;
     negU8.replace(negU8.find("\"doubleTapWindowFrames\": 12"), 27, "\"doubleTapWindowFrames\": -1");
-    if (!expectJsonReject("uint8 negative -1", negU8, validAttacks)) return false;
+    if (!expectJsonReject("uint8 negative -1", negU8, validAttacks, validMode)) return false;
 
     // Non-finite float (1e39)
     std::string infFloat = validFighter;
     infFloat.replace(infFloat.find("\"walkSpeed\": 5.5"), 16, "\"walkSpeed\": 1e39");
-    if (!expectJsonReject("float overflow 1e39", infFloat, validAttacks)) return false;
+    if (!expectJsonReject("float overflow 1e39", infFloat, validAttacks, validMode)) return false;
+
+    {
+        nung::SimConfig ok{};
+        std::string e;
+        if (!nung::loadSimConfigFromJsonStrings(validFighter, validAttacks, validMode, ok, e) || ok.mode.playerCount != 2) {
+            std::fprintf(stderr, "FAIL: valid mode.json rejected: %s\n", e.c_str());
+            return false;
+        }
+    }
+    if (!expectJsonReject("empty spawns", validFighter, validAttacks, R"({"spawns": []})")) return false;
+    if (!expectJsonReject("mode unknown key", validFighter, validAttacks, R"({"spawns": [{"x": 0, "z": 0, "facingDir8": 0}], "maxPlayer": 2})")) return false;
+    std::string tooMany = R"({"spawns": [)";
+    for (uint32_t i = 0; i <= nung::kMaxPlayers; ++i) {
+        tooMany += (i ? "," : "");
+        tooMany += R"({"x": 0, "z": 0, "facingDir8": 0})";
+    }
+    tooMany += "]}";
+    if (!expectJsonReject("spawns > kMaxPlayers", validFighter, validAttacks, tooMany)) return false;
 
     std::printf("PASS [config-ssot]: strict JSON SSOT load, schema & bounds checks passed (cfgHash=0x%016" PRIx64 ")\n",
                 nung::hashSimConfig(outCfg));
@@ -104,7 +134,7 @@ bool testCombatAndMidHitstopSnapshot(const nung::SimConfig& cfg) {
     constexpr uint32_t kTotalTicks = 90;
     constexpr uint32_t kSplitTick = 39;
 
-    nung::SimState continuous = nung::createInitialSimState();
+    nung::SimState continuous = nung::createInitialSimState(cfg);
     const float dummyStartX = continuous.fighters[1].pos.x;
     nung::PresentationEventQueue allEvents{};
     continuous = nung::runScriptedTicks(continuous, 0, kTotalTicks, cfg, &allEvents);
@@ -127,7 +157,7 @@ bool testCombatAndMidHitstopSnapshot(const nung::SimConfig& cfg) {
         return false;
     }
 
-    const nung::SimState split = nung::runScriptedTicks(nung::createInitialSimState(), 0, kSplitTick, cfg);
+    const nung::SimState split = nung::runScriptedTicks(nung::createInitialSimState(cfg), 0, kSplitTick, cfg);
     if (split.fighters[0].action != nung::FighterAction::Attack || split.fighters[0].hitstopFrames == 0) {
         std::fprintf(stderr, "FAIL: tick %u snapshot did not capture active attack+hitstop\n", kSplitTick);
         return false;
@@ -155,7 +185,7 @@ bool testCombatAndMidHitstopSnapshot(const nung::SimConfig& cfg) {
 }
 
 bool testSimultaneousMutualHitFairness(const nung::SimConfig& cfg) {
-    nung::SimState state = nung::createInitialSimState();
+    nung::SimState state = nung::createInitialSimState(cfg);
     state.fighters[0].pos = {-0.6f, 0.0f, 0.0f};
     state.fighters[1].pos = { 0.6f, 0.0f, 0.0f};
 
@@ -181,7 +211,7 @@ bool testSimultaneousMutualHitFairness(const nung::SimConfig& cfg) {
 bool testDiagonal45HitSymmetry(const nung::SimConfig& cfg) {
     const float reach = cfg.basicAttack.hitboxForwardOffset + cfg.basicAttack.hitboxRadius + cfg.fighter.capsuleRadius;
 
-    nung::SimState hitCase = nung::createInitialSimState();
+    nung::SimState hitCase = nung::createInitialSimState(cfg);
     hitCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
     hitCase.fighters[0].facingDir8 = 3;
     const float dHit = (reach - 0.07f) * nung::kInvSqrt2;
@@ -199,7 +229,7 @@ bool testDiagonal45HitSymmetry(const nung::SimConfig& cfg) {
         return false;
     }
 
-    nung::SimState missCase = nung::createInitialSimState();
+    nung::SimState missCase = nung::createInitialSimState(cfg);
     missCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
     missCase.fighters[0].facingDir8 = 3;
     const float dMiss = (reach + 0.08f) * nung::kInvSqrt2;
@@ -219,7 +249,7 @@ bool testDiagonal45HitSymmetry(const nung::SimConfig& cfg) {
 }
 
 bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
-    nung::SimState s = nung::createInitialSimState();
+    nung::SimState s = nung::createInitialSimState(cfg);
     s = stepSlot0(s, cfg, 127, 0);
     s = stepSlot0(s, cfg, 0, 0);
     s = stepSlot0(s, cfg, 127, 0);
@@ -228,7 +258,7 @@ bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
         return false;
     }
 
-    nung::SimState noNeutral = nung::createInitialSimState();
+    nung::SimState noNeutral = nung::createInitialSimState(cfg);
     noNeutral = stepSlot0(noNeutral, cfg, 127, 0);
     noNeutral = stepSlot0(noNeutral, cfg, 127, -127);
     noNeutral = stepSlot0(noNeutral, cfg, 127, 0);
@@ -237,7 +267,7 @@ bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
         return false;
     }
 
-    nung::SimState diag = nung::createInitialSimState();
+    nung::SimState diag = nung::createInitialSimState(cfg);
     diag = stepSlot0(diag, cfg, 127, 0);
     diag = stepSlot0(diag, cfg, 0, 0);
     diag = stepSlot0(diag, cfg, 127, -127);
@@ -246,7 +276,7 @@ bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
         return false;
     }
 
-    nung::SimState miss = nung::createInitialSimState();
+    nung::SimState miss = nung::createInitialSimState(cfg);
     miss = stepSlot0(miss, cfg, 127, 0);
     miss = stepSlot0(miss, cfg, 0, 0, nung::kBtnNone, true);
     miss = stepSlot0(miss, cfg, 0, 0, nung::kBtnNone, true);
@@ -271,6 +301,44 @@ bool testDoubleTapRunAndNoFalseTrigger(const nung::SimConfig& cfg) {
     return true;
 }
 
+bool testMaxPlayerSlotHit(const nung::SimConfig& base) {
+    nung::SimConfig cfg = base;
+    cfg.mode.playerCount = static_cast<uint8_t>(nung::kMaxPlayers);
+    for (uint32_t i = 0; i < nung::kMaxPlayers; ++i) {
+        cfg.mode.spawns[i] = {-6.0f + 0.8f * static_cast<float>(i), 5.0f, 4};
+    }
+    cfg.mode.spawns[0] = {0.0f, 0.0f, 2};
+    cfg.mode.spawns[nung::kMaxPlayers - 1] = {cfg.basicAttack.hitboxForwardOffset, 0.0f, 6};
+    std::string err;
+    if (!nung::validateSimConfig(cfg, err)) {
+        std::fprintf(stderr, "FAIL: 16-slot mode rejected: %s\n", err.c_str());
+        return false;
+    }
+
+    nung::SimState s = nung::createInitialSimState(cfg);
+    s = stepSlot0(s, cfg, 0, 0, nung::kBtnAttack);
+    for (uint32_t t = 0; t < cfg.basicAttack.startupFrames + 2; ++t) s = stepSlot0(s, cfg, 0, 0);
+
+    const auto& last = s.fighters[nung::kMaxPlayers - 1];
+    const uint16_t lastBit = static_cast<uint16_t>(1u << (nung::kMaxPlayers - 1));
+    if (!last.active || last.action != nung::FighterAction::Hitstun || !(s.fighters[0].attackHitMask & lastBit)) {
+        std::fprintf(stderr, "FAIL: slot %u was not hit (action=%d mask=0x%04x)\n", nung::kMaxPlayers - 1,
+                     static_cast<int>(last.action), s.fighters[0].attackHitMask);
+        return false;
+    }
+
+    nung::SimState restored{};
+    if (!nung::deserializeSimState(nung::serializeSimState(s), restored) ||
+        nung::hashSimState(restored) != nung::hashSimState(s)) {
+        std::fprintf(stderr, "FAIL: 16-slot snapshot round-trip mismatch\n");
+        return false;
+    }
+
+    std::printf("PASS [max-players]: %u-slot mode, last slot hit via 16-bit mask, snapshot round-trip\n",
+                nung::kMaxPlayers);
+    return true;
+}
+
 } // namespace
 
 int main() {
@@ -280,5 +348,6 @@ int main() {
     if (!testSimultaneousMutualHitFairness(cfg)) return 1;
     if (!testDiagonal45HitSymmetry(cfg)) return 1;
     if (!testDoubleTapRunAndNoFalseTrigger(cfg)) return 1;
+    if (!testMaxPlayerSlotHit(cfg)) return 1;
     return 0;
 }

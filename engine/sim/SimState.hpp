@@ -9,7 +9,7 @@
 
 namespace nung {
 
-static_assert(kMaxPlayers <= 8, "attackHitMask is a uint8_t bitmask over player slots");
+static_assert(kMaxPlayers <= 16, "attackHitMask is a uint16_t bitmask over player slots");
 
 // 8-way direction table (no trig in simulation):
 // 0: +Z (S), 1: +X+Z (SE), 2: +X (E), 3: +X-Z (NE),
@@ -64,7 +64,7 @@ struct FighterState {
     uint16_t      stateFrame = 0;
     uint16_t      hitstopFrames = 0;
     uint16_t      hitstunDuration = 0;
-    uint8_t       attackHitMask = 0;
+    uint16_t      attackHitMask = 0;
     uint8_t       attackBufferFrames = 0;
     uint8_t       jumpBufferFrames = 0;
     uint16_t      prevButtons = kBtnNone;
@@ -85,7 +85,7 @@ struct SimState {
     std::array<FighterState, kMaxPlayers> fighters{};
 };
 
-SimState createInitialSimState();
+SimState createInitialSimState(const SimConfig& config);
 SimState step(const SimState& prev, const TickInputs& inputs, const SimConfig& config,
               PresentationEventQueue* outEvents = nullptr);
 void enterAction(FighterState& fighter, FighterAction nextAction, bool forceReset = false) noexcept;

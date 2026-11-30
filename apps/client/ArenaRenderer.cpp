@@ -19,7 +19,7 @@ constexpr std::array<float, 3> kRunColor     = {0.15f, 0.85f, 1.0f};
 constexpr std::array<float, 3> kHurtboxColor = {0.25f, 0.95f, 0.45f};
 constexpr std::array<float, 3> kHitboxColor  = {1.0f, 0.15f, 0.15f};
 
-constexpr std::array<std::array<float, 3>, kMaxPlayers> kSlotColors = {{
+constexpr std::array<std::array<float, 3>, 4> kSlotColors = {{
     {0.20f, 0.55f, 0.95f},
     {0.95f, 0.48f, 0.18f},
     {0.25f, 0.82f, 0.45f},
@@ -299,7 +299,7 @@ void ArenaRenderer::render(const SimState& prevSim, const SimState& currSim, con
                 Matrix4x4::rotationY(yaw)
             );
 
-            std::array<float, 3> color = kSlotColors[i];
+            std::array<float, 3> color = kSlotColors[i % kSlotColors.size()];
             if (curr.action == FighterAction::Hitstun) {
                 color = kHitstunColor;
             } else if (curr.action == FighterAction::Run) {

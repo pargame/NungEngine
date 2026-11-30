@@ -77,21 +77,17 @@ void enterAction(FighterState& fighter, FighterAction nextAction, bool forceRese
     }
 }
 
-SimState createInitialSimState() {
+SimState createInitialSimState(const SimConfig& config) {
     SimState s{};
-
-    s.fighters[0].id = allocEntity(s);
-    s.fighters[0].active = true;
-    s.fighters[0].pos = {-2.2f, 0.0f, 0.0f};
-    s.fighters[0].facingDir8 = 2; // +X (East)
-    s.fighters[0].grounded = true;
-
-    s.fighters[1].id = allocEntity(s);
-    s.fighters[1].active = true;
-    s.fighters[1].pos = {2.2f, 0.0f, 0.0f};
-    s.fighters[1].facingDir8 = 6; // -X (West)
-    s.fighters[1].grounded = true;
-
+    for (uint32_t i = 0; i < config.mode.playerCount; ++i) {
+        const SpawnSpec& spawn = config.mode.spawns[i];
+        FighterState& f = s.fighters[i];
+        f.id = allocEntity(s);
+        f.active = true;
+        f.pos = {spawn.x, 0.0f, spawn.z};
+        f.facingDir8 = spawn.facingDir8;
+        f.grounded = true;
+    }
     return s;
 }
 

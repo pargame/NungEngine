@@ -13,7 +13,7 @@ enum class BackendKind {
     Direct3D12
 };
 
-// 5-state minimal texture barrier enum (Section 3.3 of docs/rhi-architecture-plan.md)
+// 5-state minimal texture barrier enum (Section 3.3 of semantic-rhi-cube docs/rhi-architecture-plan.md)
 enum class ResourceState : uint8_t {
     RenderTarget,
     DepthWrite,

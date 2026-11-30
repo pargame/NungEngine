@@ -6,7 +6,7 @@ namespace nung {
 
 namespace {
 
-constexpr uint16_t kSnapshotFormatVersion = 3;
+constexpr uint16_t kSnapshotFormatVersion = 4;
 
 struct WriteArchive {
     std::vector<uint8_t> bytes;

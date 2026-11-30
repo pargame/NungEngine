@@ -59,7 +59,7 @@ void resolveCombatHits(SimState& state, const SimConfig& config, uint16_t& event
             const FighterState& defender = state.fighters[defenderIdx];
             if (!defender.active) continue;
 
-            const uint8_t bit = static_cast<uint8_t>(1u << defenderIdx);
+            const uint16_t bit = static_cast<uint16_t>(1u << defenderIdx);
             if (attacker.attackHitMask & bit) continue;
 
             if (!capsuleOverlapsSphere(computeFighterHurtbox(defender, config.fighter), hitbox)) continue;
@@ -73,7 +73,7 @@ void resolveCombatHits(SimState& state, const SimConfig& config, uint16_t& event
         FighterState& attacker = state.fighters[hit.attackerIdx];
         FighterState& defender = state.fighters[hit.defenderIdx];
 
-        attacker.attackHitMask |= static_cast<uint8_t>(1u << hit.defenderIdx);
+        attacker.attackHitMask |= static_cast<uint16_t>(1u << hit.defenderIdx);
         attacker.hitstopFrames = attack.hitstopFrames;
         defender.hitstopFrames = attack.hitstopFrames;
         defender.hitstunDuration = attack.hitstunFrames;
