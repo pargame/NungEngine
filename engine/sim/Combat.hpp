@@ -6,10 +6,10 @@
 
 namespace nung {
 
-Box3 computeFighterHurtbox(const Vec3& center) noexcept;
-Box3 computeFighterHurtbox(const FighterState& fighter) noexcept;
-bool computeActiveHitbox(const FighterState& fighter, const Vec3& center, Box3& outBox) noexcept;
-bool computeActiveHitbox(const FighterState& fighter, Box3& outBox) noexcept;
+VerticalCapsule computeFighterHurtbox(const Vec3& feetPos) noexcept;
+VerticalCapsule computeFighterHurtbox(const FighterState& fighter) noexcept;
+bool computeActiveHitbox(const FighterState& fighter, const Vec3& feetPos, Sphere& outSphere) noexcept;
+bool computeActiveHitbox(const FighterState& fighter, Sphere& outSphere) noexcept;
 
 void resolveCombatHits(SimState& state, uint16_t& eventIndex, PresentationEventQueue* outEvents) noexcept;
 

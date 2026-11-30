@@ -40,6 +40,10 @@ bool testCombatAndMidHitstopSnapshot() {
                      dummyStartX, continuous.fighters[1].pos.x);
         return false;
     }
+    if (continuous.fighters[0].pos.y != 0.0f || continuous.fighters[1].pos.y != 0.0f) {
+        std::fprintf(stderr, "FAIL: expected feet origin y=0 on ground\n");
+        return false;
+    }
 
     const nung::SimState split = nung::runScriptedTicks(nung::createInitialSimState(), 0, kSplitTick);
     if (split.fighters[0].action != nung::FighterAction::Attack || split.fighters[0].hitstopFrames == 0) {
@@ -71,8 +75,8 @@ bool testCombatAndMidHitstopSnapshot() {
 
 bool testSimultaneousMutualHitFairness() {
     nung::SimState state = nung::createInitialSimState();
-    state.fighters[0].pos = {-0.6f, nung::kFighterSpec.halfHeight(), 0.0f};
-    state.fighters[1].pos = { 0.6f, nung::kFighterSpec.halfHeight(), 0.0f};
+    state.fighters[0].pos = {-0.6f, 0.0f, 0.0f};
+    state.fighters[1].pos = { 0.6f, 0.0f, 0.0f};
 
     nung::TickInputs pressBoth{};
     pressBoth.slots[0].frame.buttons = nung::kBtnAttack;
@@ -93,29 +97,66 @@ bool testSimultaneousMutualHitFairness() {
     return true;
 }
 
+bool testDiagonal45HitSymmetry() {
+    // 45-degree NE attack (dir8 = 3, forward = (+invSqrt2, 0, -invSqrt2))
+    // Distance along diagonal = 1.95m (just within hitboxForwardOffset 0.95 + hitboxRadius 0.62 + capsuleRadius 0.45 = 2.02m)
+    nung::SimState hitCase = nung::createInitialSimState();
+    hitCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
+    hitCase.fighters[0].facingDir8 = 3;
+    const float dHit = 1.95f * nung::kInvSqrt2;
+    hitCase.fighters[1].pos = {dHit, 0.0f, -dHit};
+
+    nung::TickInputs atk{};
+    atk.slots[0].frame.buttons = nung::kBtnAttack;
+    nung::TickInputs idle{};
+    hitCase = nung::step(hitCase, atk, nullptr);
+    for (int i = 0; i < nung::kBasicAttack.startupFrames; ++i) {
+        hitCase = nung::step(hitCase, idle, nullptr);
+    }
+    if (hitCase.fighters[1].action != nung::FighterAction::Hitstun) {
+        std::fprintf(stderr, "FAIL: 45-deg diagonal attack at 1.95m should hit\n");
+        return false;
+    }
+
+    // Distance along diagonal = 2.10m (just outside 2.02m reach) -> must miss cleanly
+    nung::SimState missCase = nung::createInitialSimState();
+    missCase.fighters[0].pos = {0.0f, 0.0f, 0.0f};
+    missCase.fighters[0].facingDir8 = 3;
+    const float dMiss = 2.10f * nung::kInvSqrt2;
+    missCase.fighters[1].pos = {dMiss, 0.0f, -dMiss};
+
+    missCase = nung::step(missCase, atk, nullptr);
+    for (int i = 0; i < nung::kBasicAttack.startupFrames + nung::kBasicAttack.activeFrames; ++i) {
+        missCase = nung::step(missCase, idle, nullptr);
+    }
+    if (missCase.fighters[1].action == nung::FighterAction::Hitstun) {
+        std::fprintf(stderr, "FAIL: 45-deg diagonal attack at 2.10m should miss\n");
+        return false;
+    }
+
+    std::printf("PASS [diagonal-45]: capsule+sphere reach is rotationally symmetric at 45 deg\n");
+    return true;
+}
+
 bool testDoubleTapRunAndNoFalseTrigger() {
-    // 1. D -> neutral -> D enters Run at runSpeed
     nung::SimState s = nung::createInitialSimState();
     s = stepSlot0(s, 127, 0);
     s = stepSlot0(s, 0, 0);
     s = stepSlot0(s, 127, 0);
     if (s.fighters[0].action != nung::FighterAction::Run || s.fighters[0].vel.x < nung::kFighterSpec.runSpeed - 0.1f) {
-        std::fprintf(stderr, "FAIL: double-tap D did not enter Run (action=%u, vx=%.2f)\n",
-                     static_cast<unsigned>(s.fighters[0].action), s.fighters[0].vel.x);
+        std::fprintf(stderr, "FAIL: double-tap D did not enter Run\n");
         return false;
     }
 
-    // 2. D -> D+W -> D (no neutral) must NOT trigger Run
     nung::SimState noNeutral = nung::createInitialSimState();
     noNeutral = stepSlot0(noNeutral, 127, 0);
     noNeutral = stepSlot0(noNeutral, 127, -127);
     noNeutral = stepSlot0(noNeutral, 127, 0);
     if (noNeutral.fighters[0].action == nung::FighterAction::Run) {
-        std::fprintf(stderr, "FAIL: D -> D+W -> D falsely triggered Run without neutral\n");
+        std::fprintf(stderr, "FAIL: D -> D+W -> D falsely triggered Run\n");
         return false;
     }
 
-    // 3. Diagonal rollover D -> neutral -> D+W (45 deg adjacent) MUST trigger Run
     nung::SimState diag = nung::createInitialSimState();
     diag = stepSlot0(diag, 127, 0);
     diag = stepSlot0(diag, 0, 0);
@@ -125,27 +166,24 @@ bool testDoubleTapRunAndNoFalseTrigger() {
         return false;
     }
 
-    // 4. Missing-input neutral must NOT falsely trigger Run
     nung::SimState miss = nung::createInitialSimState();
     miss = stepSlot0(miss, 127, 0);
     miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
     miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
-    miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true); // 3rd missing -> forced neutral
+    miss = stepSlot0(miss, 0, 0, nung::kBtnNone, true);
     miss = stepSlot0(miss, 127, 0);
     if (miss.fighters[0].action == nung::FighterAction::Run) {
         std::fprintf(stderr, "FAIL: missing-input neutral falsely triggered Run\n");
         return false;
     }
 
-    // 5. Dash jump preserves horizontal run momentum in Airborne
     nung::SimState dashJump = s;
     dashJump = stepSlot0(dashJump, 127, 0, nung::kBtnJump);
     dashJump = stepSlot0(dashJump, 127, 0);
     dashJump = stepSlot0(dashJump, 127, 0);
     if (dashJump.fighters[0].action != nung::FighterAction::Airborne ||
         dashJump.fighters[0].vel.x < nung::kFighterSpec.runSpeed - 0.5f) {
-        std::fprintf(stderr, "FAIL: dash jump lost horizontal run momentum (vx=%.2f)\n",
-                     dashJump.fighters[0].vel.x);
+        std::fprintf(stderr, "FAIL: dash jump lost horizontal run momentum\n");
         return false;
     }
 
@@ -158,6 +196,7 @@ bool testDoubleTapRunAndNoFalseTrigger() {
 int main() {
     if (!testCombatAndMidHitstopSnapshot()) return 1;
     if (!testSimultaneousMutualHitFairness()) return 1;
+    if (!testDiagonal45HitSymmetry()) return 1;
     if (!testDoubleTapRunAndNoFalseTrigger()) return 1;
     return 0;
 }

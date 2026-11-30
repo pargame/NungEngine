@@ -1,6 +1,5 @@
 #include "sim/SimState.hpp"
 
-#include <cmath>
 #include "sim/Combat.hpp"
 #include "sim/Locomotion.hpp"
 
@@ -71,10 +70,6 @@ void advanceLockedAction(FighterState& f) noexcept {
 
 } // namespace
 
-Vec3 forwardFromYaw(float yaw) noexcept {
-    return {std::sin(yaw), 0.0f, std::cos(yaw)};
-}
-
 void enterAction(FighterState& fighter, FighterAction nextAction, bool forceReset) noexcept {
     if (!forceReset && fighter.action == nextAction) return;
     fighter.action = nextAction;
@@ -89,14 +84,14 @@ SimState createInitialSimState() {
 
     s.fighters[0].id = allocEntity(s);
     s.fighters[0].active = true;
-    s.fighters[0].pos = {-2.2f, kFighterSpec.halfHeight(), 0.0f};
-    s.fighters[0].facingYaw = 1.5707963f;
+    s.fighters[0].pos = {-2.2f, 0.0f, 0.0f};
+    s.fighters[0].facingDir8 = 2; // +X (East)
     s.fighters[0].grounded = true;
 
     s.fighters[1].id = allocEntity(s);
     s.fighters[1].active = true;
-    s.fighters[1].pos = {2.2f, kFighterSpec.halfHeight(), 0.0f};
-    s.fighters[1].facingYaw = -1.5707963f;
+    s.fighters[1].pos = {2.2f, 0.0f, 0.0f};
+    s.fighters[1].facingDir8 = 6; // -X (West)
     s.fighters[1].grounded = true;
 
     return s;

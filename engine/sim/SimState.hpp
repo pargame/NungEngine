@@ -10,6 +10,26 @@ namespace nung {
 
 static_assert(kMaxPlayers <= 8, "attackHitMask is a uint8_t bitmask over player slots");
 
+// 8-way direction table (no trig in simulation):
+// 0: +Z (S), 1: +X+Z (SE), 2: +X (E), 3: +X-Z (NE),
+// 4: -Z (N), 5: -X-Z (NW), 6: -X (W), 7: -X+Z (SW)
+inline constexpr float kInvSqrt2 = 0.7071067811865475f;
+inline constexpr std::array<Vec3, 8> kDir8Forward = {{
+    { 0.0f,       0.0f,  1.0f      },
+    { kInvSqrt2,  0.0f,  kInvSqrt2 },
+    { 1.0f,       0.0f,  0.0f      },
+    { kInvSqrt2,  0.0f, -kInvSqrt2 },
+    { 0.0f,       0.0f, -1.0f      },
+    {-kInvSqrt2,  0.0f, -kInvSqrt2 },
+    {-1.0f,       0.0f,  0.0f      },
+    {-kInvSqrt2,  0.0f,  kInvSqrt2 },
+}};
+
+constexpr Vec3 forwardFromDir8(int8_t dir8) noexcept {
+    const int idx = (dir8 >= 0 && dir8 < 8) ? static_cast<int>(dir8) : 0;
+    return kDir8Forward[static_cast<size_t>(idx)];
+}
+
 enum class FighterAction : uint8_t {
     Idle = 0,
     Move = 1,
@@ -27,18 +47,19 @@ enum class AttackPhase : uint8_t {
 };
 
 struct FighterSpec {
-    Vec3  hurtboxSize{0.9f, 1.0f, 0.9f};
-    float walkSpeed = 5.5f;
-    float runSpeed = 9.5f;
-    float airAccel = 18.0f;
-    float airMaxControlSpeed = 5.5f;
-    float jumpVelY = 8.5f;
-    float gravity = -22.0f;
-    float knockbackDragPerSec = 14.0f;
-    float arenaHalfExtent = 7.5f;
+    float   capsuleRadius = 0.45f;
+    float   capsuleHalfSegment = 0.30f; // total height = (0.45 + 0.30) * 2 = 1.50m
+    float   walkSpeed = 5.5f;
+    float   runSpeed = 9.5f;
+    float   airAccel = 18.0f;
+    float   airMaxControlSpeed = 5.5f;
+    float   jumpVelY = 8.5f;
+    float   gravity = -22.0f;
+    float   knockbackDragPerSec = 14.0f;
+    float   arenaHalfExtent = 7.5f;
     uint8_t doubleTapWindowFrames = 12;
 
-    constexpr float halfHeight() const noexcept { return hurtboxSize.y * 0.5f; }
+    constexpr float totalHeight() const noexcept { return (capsuleRadius + capsuleHalfSegment) * 2.0f; }
 };
 
 struct AttackSpec {
@@ -48,8 +69,8 @@ struct AttackSpec {
     uint16_t hitstopFrames = 4;
     uint16_t hitstunFrames = 16;
     float    hitboxForwardOffset = 0.95f;
-    float    hitboxHeightOffset = 0.05f;
-    Vec3     hitboxSize{1.15f, 0.9f, 1.15f};
+    float    hitboxHeightOffset = 0.85f; // measured from feet origin (pos.y = 0)
+    float    hitboxRadius = 0.62f;
     float    knockbackHorizontal = 10.5f;
     float    knockbackUpward = 5.2f;
 
@@ -71,9 +92,9 @@ constexpr AttackPhase phaseOf(const AttackSpec& spec, uint16_t stateFrame) noexc
 struct FighterState {
     EntityId      id{};
     bool          active = false;
-    Vec3          pos{0.0f, kFighterSpec.halfHeight(), 0.0f};
+    Vec3          pos{0.0f, 0.0f, 0.0f}; // Feet origin: pos.y = 0 on ground
     Vec3          vel{0.0f, 0.0f, 0.0f};
-    float         facingYaw = 0.0f;
+    int8_t        facingDir8 = 0;
     FighterAction action = FighterAction::Idle;
     uint16_t      stateFrame = 0;
     uint16_t      hitstopFrames = 0;
@@ -102,7 +123,6 @@ struct SimState {
 SimState createInitialSimState();
 SimState step(const SimState& prev, const TickInputs& inputs, PresentationEventQueue* outEvents = nullptr);
 void enterAction(FighterState& fighter, FighterAction nextAction, bool forceReset = false) noexcept;
-Vec3 forwardFromYaw(float yaw) noexcept;
 
 std::vector<uint8_t> serializeSimState(const SimState& state);
 bool deserializeSimState(const std::vector<uint8_t>& bytes, SimState& outState);

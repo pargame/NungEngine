@@ -14,36 +14,33 @@ struct PendingHit {
 
 } // namespace
 
-Box3 computeFighterHurtbox(const Vec3& center) noexcept {
-    return {center, kFighterSpec.hurtboxSize};
+VerticalCapsule computeFighterHurtbox(const Vec3& feetPos) noexcept {
+    return {feetPos, kFighterSpec.capsuleRadius, kFighterSpec.capsuleHalfSegment};
 }
 
-Box3 computeFighterHurtbox(const FighterState& fighter) noexcept {
+VerticalCapsule computeFighterHurtbox(const FighterState& fighter) noexcept {
     return computeFighterHurtbox(fighter.pos);
 }
 
-bool computeActiveHitbox(const FighterState& fighter, const Vec3& center, Box3& outBox) noexcept {
+bool computeActiveHitbox(const FighterState& fighter, const Vec3& feetPos, Sphere& outSphere) noexcept {
     if (fighter.action != FighterAction::Attack) return false;
-    const uint16_t activeEnd = static_cast<uint16_t>(kBasicAttack.startupFrames + kBasicAttack.activeFrames);
-    if (fighter.stateFrame < kBasicAttack.startupFrames || fighter.stateFrame >= activeEnd) {
-        return false;
-    }
-    const Vec3 fwd = forwardFromYaw(fighter.facingYaw);
-    outBox.center = {
-        center.x + fwd.x * kBasicAttack.hitboxForwardOffset,
-        center.y + kBasicAttack.hitboxHeightOffset,
-        center.z + fwd.z * kBasicAttack.hitboxForwardOffset
+    if (phaseOf(kBasicAttack, fighter.stateFrame) != AttackPhase::Active) return false;
+
+    const Vec3 fwd = forwardFromDir8(fighter.facingDir8);
+    outSphere.center = {
+        feetPos.x + fwd.x * kBasicAttack.hitboxForwardOffset,
+        feetPos.y + kBasicAttack.hitboxHeightOffset,
+        feetPos.z + fwd.z * kBasicAttack.hitboxForwardOffset
     };
-    outBox.size = kBasicAttack.hitboxSize;
+    outSphere.radius = kBasicAttack.hitboxRadius;
     return true;
 }
 
-bool computeActiveHitbox(const FighterState& fighter, Box3& outBox) noexcept {
-    return computeActiveHitbox(fighter, fighter.pos, outBox);
+bool computeActiveHitbox(const FighterState& fighter, Sphere& outSphere) noexcept {
+    return computeActiveHitbox(fighter, fighter.pos, outSphere);
 }
 
 void resolveCombatHits(SimState& state, uint16_t& eventIndex, PresentationEventQueue* outEvents) noexcept {
-    // Phase 1: Collect all simultaneous hits without mutating fighter state (slot-order fair)
     std::array<PendingHit, kMaxPlayers * kMaxPlayers> pending{};
     uint32_t pendingCount = 0;
 
@@ -51,7 +48,7 @@ void resolveCombatHits(SimState& state, uint16_t& eventIndex, PresentationEventQ
         const FighterState& attacker = state.fighters[attackerIdx];
         if (!attacker.active || attacker.hitstopFrames > 0) continue;
 
-        Box3 hitbox{};
+        Sphere hitbox{};
         if (!computeActiveHitbox(attacker, hitbox)) continue;
 
         for (uint32_t defenderIdx = 0; defenderIdx < kMaxPlayers; ++defenderIdx) {
@@ -62,13 +59,12 @@ void resolveCombatHits(SimState& state, uint16_t& eventIndex, PresentationEventQ
             const uint8_t bit = static_cast<uint8_t>(1u << defenderIdx);
             if (attacker.attackHitMask & bit) continue;
 
-            if (!boxesOverlap(hitbox, computeFighterHurtbox(defender))) continue;
+            if (!capsuleOverlapsSphere(computeFighterHurtbox(defender), hitbox)) continue;
 
-            pending[pendingCount++] = {attackerIdx, defenderIdx, forwardFromYaw(attacker.facingYaw)};
+            pending[pendingCount++] = {attackerIdx, defenderIdx, forwardFromDir8(attacker.facingDir8)};
         }
     }
 
-    // Phase 2: Apply all collected hits deterministically
     for (uint32_t h = 0; h < pendingCount; ++h) {
         const PendingHit& hit = pending[h];
         FighterState& attacker = state.fighters[hit.attackerIdx];

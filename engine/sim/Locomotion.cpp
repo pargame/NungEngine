@@ -1,5 +1,6 @@
 #include "sim/Locomotion.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -28,14 +29,6 @@ void applyHorizontalDrag(Vec3& vel, float dragPerSec, float dt) noexcept {
     }
 }
 
-int8_t dirFromYaw8(float yaw) noexcept {
-    // 0: +Z, 1: +X+Z, 2: +X, 3: +X-Z, 4: -Z, 5: -X-Z, 6: -X, 7: -X+Z
-    const Vec3 fwd = forwardFromYaw(yaw);
-    const int8_t ix = static_cast<int8_t>(fwd.x * 127.0f);
-    const int8_t iz = static_cast<int8_t>(fwd.z * 127.0f);
-    return quantizeMoveDir8(ix, iz, 0);
-}
-
 } // namespace
 
 MovementProfile resolveMovementProfile(const FighterState& fighter) noexcept {
@@ -47,13 +40,7 @@ MovementProfile resolveMovementProfile(const FighterState& fighter) noexcept {
             return {kFighterSpec.runSpeed / kFighterSpec.walkSpeed, true, true, true, MomentumMode::Override};
         case FighterAction::Airborne:
             return {1.0f, false, false, false, MomentumMode::Keep};
-        case FighterAction::Attack: {
-            const AttackPhase phase = phaseOf(kBasicAttack, fighter.stateFrame);
-            if (phase == AttackPhase::Windup) {
-                return {0.0f, false, false, false, MomentumMode::Drag};
-            }
-            return {0.0f, false, false, false, MomentumMode::Drag};
-        }
+        case FighterAction::Attack:
         case FighterAction::Hitstun:
             return {0.0f, false, false, false, MomentumMode::Drag};
     }
@@ -109,7 +96,6 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
     const int8_t dir = quantizeMoveDir8(effective.moveX, effective.moveZ, f.prevDir);
     const bool lockedAction = (f.action == FighterAction::Attack || f.action == FighterAction::Hitstun);
 
-    // Update double-tap gesture detector inside SimState
     bool triggerDash = false;
     if (lockedAction || wasMissingNeutral) {
         resetTapGesture(f);
@@ -133,16 +119,6 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
     }
     f.prevDir = dir;
 
-    // Normalize desired horizontal input vector
-    float mx = static_cast<float>(effective.moveX) / 127.0f;
-    float mz = static_cast<float>(effective.moveZ) / 127.0f;
-    const float len = std::sqrt(mx * mx + mz * mz);
-    if (len > 1.0f) {
-        mx /= len;
-        mz /= len;
-    }
-
-    // Handle ground action transitions when not locked
     if (!lockedAction) {
         const MovementProfile currentProfile = resolveMovementProfile(f);
 
@@ -166,11 +142,9 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
                 enterAction(f, FighterAction::Airborne, true);
             }
         } else {
-            // Grounded locomotion: Idle / Move / Run
             bool stayRun = false;
             if (f.action == FighterAction::Run) {
-                const int8_t facingDir = dirFromYaw8(f.facingYaw);
-                stayRun = (dir >= 0) && !isDirReversed8(dir, facingDir);
+                stayRun = (dir >= 0) && !isDirReversed8(dir, f.facingDir8);
             }
 
             FighterAction desired = FighterAction::Idle;
@@ -188,32 +162,25 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
         }
     }
 
-    // Apply MovementProfile for the active action
     const MovementProfile profile = resolveMovementProfile(f);
-
     if (profile.allowTurn && dir >= 0) {
-        f.facingYaw = std::atan2(mx, mz);
+        f.facingDir8 = dir;
     }
 
+    const Vec3 moveVec = (dir >= 0) ? forwardFromDir8(dir) : Vec3{0.0f, 0.0f, 0.0f};
     switch (profile.momentum) {
         case MomentumMode::Override: {
             const float targetSpeed = kFighterSpec.walkSpeed * profile.speedScale;
-            if (dir >= 0) {
-                f.vel.x = mx * targetSpeed;
-                f.vel.z = mz * targetSpeed;
-            } else {
-                f.vel.x = 0.0f;
-                f.vel.z = 0.0f;
-            }
+            f.vel.x = moveVec.x * targetSpeed;
+            f.vel.z = moveVec.z * targetSpeed;
             break;
         }
         case MomentumMode::Keep: {
-            // Preserve takeoff momentum (dash jump stays fast) while allowing bounded air steering
             if (dir >= 0) {
                 const float curSpeed = std::sqrt(f.vel.x * f.vel.x + f.vel.z * f.vel.z);
                 const float maxAllowed = std::max(curSpeed, kFighterSpec.airMaxControlSpeed);
-                f.vel.x += mx * kFighterSpec.airAccel * kFixedDtF;
-                f.vel.z += mz * kFighterSpec.airAccel * kFixedDtF;
+                f.vel.x += moveVec.x * kFighterSpec.airAccel * kFixedDtF;
+                f.vel.z += moveVec.z * kFighterSpec.airAccel * kFixedDtF;
                 const float nextSpeed = std::sqrt(f.vel.x * f.vel.x + f.vel.z * f.vel.z);
                 if (nextSpeed > maxAllowed && nextSpeed > 1e-5f) {
                     const float s = maxAllowed / nextSpeed;
@@ -229,7 +196,6 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
         }
     }
 
-    // Integrate gravity & position
     f.vel.y += kFighterSpec.gravity * kFixedDtF;
     f.pos.x += f.vel.x * kFixedDtF;
     f.pos.y += f.vel.y * kFixedDtF;
@@ -240,8 +206,8 @@ void stepLocomotion(FighterState& f, const InputFrame& effective, bool wasMissin
     if (f.pos.z < -kFighterSpec.arenaHalfExtent) f.pos.z = -kFighterSpec.arenaHalfExtent;
     if (f.pos.z >  kFighterSpec.arenaHalfExtent) f.pos.z =  kFighterSpec.arenaHalfExtent;
 
-    if (f.pos.y <= kFighterSpec.halfHeight()) {
-        f.pos.y = kFighterSpec.halfHeight();
+    if (f.pos.y <= 0.0f) {
+        f.pos.y = 0.0f;
         f.vel.y = 0.0f;
         f.grounded = true;
     }
