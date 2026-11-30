@@ -13,18 +13,30 @@ static_assert(kMaxPlayers <= 8, "attackHitMask is a uint8_t bitmask over player 
 enum class FighterAction : uint8_t {
     Idle = 0,
     Move = 1,
-    Airborne = 2,
-    Attack = 3,
-    Hitstun = 4,
+    Run = 2,
+    Airborne = 3,
+    Attack = 4,
+    Hitstun = 5,
+};
+
+enum class AttackPhase : uint8_t {
+    None = 0,
+    Windup = 1,
+    Active = 2,
+    Recovery = 3,
 };
 
 struct FighterSpec {
     Vec3  hurtboxSize{0.9f, 1.0f, 0.9f};
-    float runSpeed = 6.0f;
+    float walkSpeed = 5.5f;
+    float runSpeed = 9.5f;
+    float airAccel = 18.0f;
+    float airMaxControlSpeed = 5.5f;
     float jumpVelY = 8.5f;
     float gravity = -22.0f;
     float knockbackDragPerSec = 14.0f;
     float arenaHalfExtent = 7.5f;
+    uint8_t doubleTapWindowFrames = 12;
 
     constexpr float halfHeight() const noexcept { return hurtboxSize.y * 0.5f; }
 };
@@ -49,6 +61,13 @@ struct AttackSpec {
 inline constexpr FighterSpec kFighterSpec{};
 inline constexpr AttackSpec  kBasicAttack{};
 
+constexpr AttackPhase phaseOf(const AttackSpec& spec, uint16_t stateFrame) noexcept {
+    if (stateFrame < spec.startupFrames) return AttackPhase::Windup;
+    if (stateFrame < spec.startupFrames + spec.activeFrames) return AttackPhase::Active;
+    if (stateFrame < spec.totalFrames()) return AttackPhase::Recovery;
+    return AttackPhase::None;
+}
+
 struct FighterState {
     EntityId      id{};
     bool          active = false;
@@ -66,6 +85,9 @@ struct FighterState {
     uint8_t       missingStreak = 0;
     int8_t        lastMoveX = 0;
     int8_t        lastMoveZ = 0;
+    int8_t        prevDir = -1;
+    int8_t        tapDir = -1;
+    uint8_t       tapFrames = 0;
     bool          grounded = true;
 };
 

@@ -19,6 +19,7 @@ target_include_directories(nung_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/engi
 
 add_library(nung_sim STATIC
     engine/sim/Sim.cpp
+    engine/sim/Locomotion.cpp
     engine/sim/Combat.cpp
     engine/sim/SimSerialize.cpp
 )

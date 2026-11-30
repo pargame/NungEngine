@@ -48,6 +48,7 @@ nung::InputFrame pollLocalInput() {
     if (keys[SDL_SCANCODE_SPACE]) in.buttons |= nung::kBtnJump;
     if (keys[SDL_SCANCODE_J])     in.buttons |= nung::kBtnAttack;
     if (keys[SDL_SCANCODE_K])     in.buttons |= nung::kBtnGuard;
+    if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) in.buttons |= nung::kBtnDash;
     return in;
 }
 
@@ -88,7 +89,7 @@ int main(int argc, char** argv) {
     }
 
     SDL_Window* window = SDL_CreateWindow(
-        "NungEngine — M1a-2 Combat (WASD Move, Space Jump, J Attack, H Hurtbox)",
+        "NungEngine — Arena (WASD Walk, Double-Tap/Shift Run, Space Jump, J Attack, H Hurtbox)",
         1280, 720,
         SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
     );
@@ -236,6 +237,8 @@ int main(int argc, char** argv) {
                 std::array<float, 3> color = kSlotColors[i];
                 if (curr.action == nung::FighterAction::Hitstun) {
                     color = kHitstunColor;
+                } else if (curr.action == nung::FighterAction::Run) {
+                    color = {0.15f, 0.85f, 1.0f};
                 } else if (curr.action == nung::FighterAction::Attack) {
                     color = {
                         std::min(1.0f, color[0] + 0.25f),

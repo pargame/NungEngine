@@ -26,6 +26,7 @@ enum InputButtons : uint16_t {
     kBtnJump   = 1 << 0,
     kBtnAttack = 1 << 1,
     kBtnGuard  = 1 << 2,
+    kBtnDash   = 1 << 3,
 };
 
 struct InputFrame {

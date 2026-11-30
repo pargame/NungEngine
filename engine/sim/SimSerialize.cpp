@@ -6,7 +6,7 @@ namespace nung {
 
 namespace {
 
-constexpr uint16_t kSnapshotFormatVersion = 1;
+constexpr uint16_t kSnapshotFormatVersion = 2;
 
 struct WriteArchive {
     std::vector<uint8_t> bytes;
@@ -83,6 +83,9 @@ void visitFighter(Archive& ar, FighterT& f) {
     ar.field(f.missingStreak);
     ar.field(f.lastMoveX);
     ar.field(f.lastMoveZ);
+    ar.field(f.prevDir);
+    ar.field(f.tapDir);
+    ar.field(f.tapFrames);
     ar.fieldBool(f.grounded);
 }
 
