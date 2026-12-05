@@ -12,14 +12,37 @@
 ## 설계 문서
 - **핵심 아키텍처 및 최소 규칙**: [docs/engine-design-spec.md](docs/engine-design-spec.md)
 
-## OS별 지원 범위
+## OS별 지원 범위 및 최소 요구사항
 - **전 OS (macOS / Linux / Windows)**: 헤드리스 시뮬레이션 서버(`nung_server`) 및 결정론 테스트(`nung_tests`)
 - **macOS (Metal)**: 아레나 그래픽 클라이언트(`nung_client`, `SDL3` + Metal RHI) — Vulkan / Direct3D 12 클라이언트는 순차 확장 예정
+- **최소 툴체인**: `CMake >= 3.24`, C++20 컴파일러 (Apple Clang / GCC 11+ / Clang 14+ / MSVC 2022+)
 
-## 빠른 시작 (원커맨드 환경 셋업 및 빌드)
+---
 
-### 1. 환경 셋업 (클론 후 최초 1회)
-OS와 패키지 매니저를 자동 판별해 필요한 도구(`git`, C++20 컴파일러, `CMake >= 3.24`, `Ninja`, macOS의 경우 `SDL3`)를 설치·업그레이드합니다.
+## 빠른 시작 (스텝 바이 스텝)
+
+### 0. 사전 준비 (`git` 확보 — 아무것도 설치되지 않은 새 PC 기준)
+리포지토리를 내려받기 위해 `git`이 먼저 필요합니다. 이미 `git`이 설치되어 있다면 **1단계**로 바로 넘어가세요.
+
+- **macOS**: 터미널에서 `git --version` 실행 → Xcode Command Line Tools 설치 팝업이 뜨면 **설치/동의** 클릭 후 완료 대기
+- **Windows (PowerShell)**:
+  ```powershell
+  winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+  ```
+  설치 완료 후 **새 PowerShell 창을 열어** 진행하세요. (`winget`이 없다면 GitHub 상단 `Code → Download ZIP`으로 내려받아 압축 해제 가능)
+- **Linux**:
+  ```bash
+  sudo apt update && sudo apt install -y git   # Ubuntu / Debian (Fedora: dnf, Arch: pacman)
+  ```
+
+### 1. 리포지토리 클론 및 이동
+```bash
+git clone https://github.com/pargame/NungEngine.git
+cd NungEngine
+```
+
+### 2. 원커맨드 환경 셋업 실행
+OS와 패키지 매니저를 자동 판별해 필요한 도구(`git`, C++20 컴파일러, `CMake >= 3.24`, `Ninja`, macOS의 경우 `SDL3`)를 설치·업그레이드합니다. 여러 번 실행해도 안전(멱등)합니다.
 
 ```bash
 # macOS / Linux (Windows Git Bash에서 실행 시 setup.ps1로 자동 전달)
@@ -27,20 +50,35 @@ OS와 패키지 매니저를 자동 판별해 필요한 도구(`git`, C++20 컴�
 ```
 
 ```powershell
-# Windows (PowerShell)
-.\scripts\setup.ps1
+# Windows (PowerShell — 기본 ExecutionPolicy 차단 우회 포함)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 ```
 
-현재 설치 상태와 버전만 확인하려면 진단 옵션을 사용합니다.
+#### 2-1. OS별 최초 1회 수동 승인 체크리스트
+OS 보안 정책상 아래 구간에서는 스크립트가 멈추거나 팝업을 띄웁니다. 안내에 따라 1회 승인하면 이후부터는 전부 자동입니다.
+
+| OS | 멈추는 지점 | 다음 행동 |
+|---|---|---|
+| **macOS** | Xcode CLT 설치 팝업 | **설치/동의** 완료 후 `./scripts/setup.sh` 재실행 |
+| **macOS** | Homebrew 최초 설치 시 비밀번호·Enter 프롬프트 | macOS 계정 비밀번호 입력 후 `Enter`로 진행 |
+| **macOS** | Apple Silicon Homebrew 신규 설치 직후 `cmake` 미인식 | `~/.zprofile`에 자동 추가되므로 **새 터미널 창** 열기 (또는 `eval "$(/opt/homebrew/bin/brew shellenv)"`) |
+| **Windows** | `winget` / Visual Studio Build Tools 설치 시 UAC 팝업 | **예(승인)** 클릭 → VS Build Tools 진행 창이 닫힐 때까지 대기(수 GB 다운로드) → 완료 후 **새 PowerShell 창** 열기 |
+| **Linux** | `sudo` 패키지 설치 프롬프트 | 계정 비밀번호 입력 (Ubuntu 22.04 등 구버전 CMake는 Kitware APT / `pipx`로 자동 업그레이드) |
+
+### 3. 새 터미널에서 환경 확인
+설치 직후 PATH 반영 여부와 도구 버전을 진단 모드로 확인합니다.
 
 ```bash
-./scripts/setup.sh --check          # macOS / Linux
-.\scripts\setup.ps1 -Check          # Windows
+# macOS / Linux
+./scripts/setup.sh --check
 ```
 
-> **최초 1회 수동 승인이 필요한 예외 구간**: OS 보안 정책상 macOS의 Xcode Command Line Tools 설치 팝업 승인, Windows의 관리자 권한(UAC) 승인 및 Visual Studio Build Tools 설치 후 터미널 재시작은 1회 수동 진행이 필요합니다.
+```powershell
+# Windows (PowerShell)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Check
+```
 
-### 2. 빌드 및 실행
+### 4. 빌드, 테스트 및 실행
 
 **macOS / Linux**
 ```bash

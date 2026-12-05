@@ -12,7 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
     add_compile_options(/utf-8 /fp:precise /W4)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    add_compile_options(-fno-fast-math -Wall -Wextra)
+    add_compile_options(-fno-fast-math -ffp-contract=off -Wall -Wextra)
 endif()
 
 include(FetchContent)

@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     strategy:
@@ -29,7 +32,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup dependencies
         run: ${{ matrix.setup }}
@@ -45,3 +48,23 @@ jobs:
 
       - name: Headless server smoke test
         run: ${{ matrix.server_bin }}
+
+  macos-sdl3-fallback:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Ensure CMake and Ninja (without SDL3)
+        run: |
+          brew list --formula cmake >/dev/null 2>&1 || brew install cmake
+          brew list --formula ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Configure (force SDL3 FetchContent fallback)
+        run: cmake --preset dev -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+
+      - name: Build
+        run: cmake --build --preset dev
+
+      - name: Test
+        run: ctest --preset dev

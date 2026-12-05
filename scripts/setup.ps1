@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Alias("c")]
     [switch]$Check
@@ -81,17 +81,17 @@ function Install-WingetPackage {
         [string]$Override = ""
     )
     Ensure-Winget
-    $args = @(
+    $wingetArgs = @(
         "install", "--id", $Id, "-e",
         "--accept-package-agreements", "--accept-source-agreements"
     )
     if ($Override -ne "") {
-        $args += @("--override", $Override)
+        $wingetArgs += @("--override", $Override)
     }
     Write-Host "[NungEngine] Installing $Id via winget..."
-    & winget @args
+    & winget @wingetArgs
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "[NungEngine] winget exited with code $LASTEXITCODE for $Id"
+        Write-Warning "[NungEngine] winget install exited with code $LASTEXITCODE for $Id"
     }
     Refresh-SessionPath
 }
@@ -107,7 +107,12 @@ if (-not $cmakeVer) {
     Ensure-Winget
     Write-Host "[NungEngine] Upgrading CMake ($cmakeVer < $MinCMakeVersion) via winget..."
     & winget upgrade --id Kitware.CMake -e --accept-package-agreements --accept-source-agreements
-    Refresh-SessionPath
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "[NungEngine] winget upgrade exited with code $LASTEXITCODE for Kitware.CMake — trying install..."
+        Install-WingetPackage -Id "Kitware.CMake"
+    } else {
+        Refresh-SessionPath
+    }
 }
 
 if (-not (Get-VsInstallation)) {
@@ -120,6 +125,6 @@ if (Invoke-Check) {
     Write-Host "  (If newly installed tools are not recognized, open a new PowerShell window.)"
     exit 0
 } else {
-    Write-Error "[NungEngine] Some requirements are still missing. Open a new PowerShell window and run .\scripts\setup.ps1 -Check."
+    Write-Error "[NungEngine] Some requirements are still missing. Open a new PowerShell window and run: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -Check"
     exit 1
 }

@@ -2,6 +2,8 @@
 set -euo pipefail
 
 MIN_CMAKE_VERSION="3.24.0"
+MIN_GCC_MAJOR=11
+MIN_CLANG_MAJOR=14
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK_ONLY=0
 
@@ -55,6 +57,37 @@ get_sdl3_version() {
     fi
 }
 
+check_linux_compiler() {
+    local bin=""
+    if command -v c++ >/dev/null 2>&1; then
+        bin="c++"
+    elif command -v g++ >/dev/null 2>&1; then
+        bin="g++"
+    elif command -v clang++ >/dev/null 2>&1; then
+        bin="clang++"
+    else
+        echo "missing"
+        return 1
+    fi
+
+    local banner major
+    banner="$("$bin" --version | head -n1)"
+    major="$("$bin" -dumpversion 2>/dev/null | cut -d. -f1 || true)"
+
+    if [[ "$banner" == *"clang"* ]]; then
+        if [[ -n "$major" && "$major" =~ ^[0-9]+$ && "$major" -lt "$MIN_CLANG_MAJOR" ]]; then
+            echo "${banner} (TOO OLD, need Clang >= ${MIN_CLANG_MAJOR})"
+            return 1
+        fi
+    elif [[ -n "$major" && "$major" =~ ^[0-9]+$ && "$major" -lt "$MIN_GCC_MAJOR" ]]; then
+        echo "${banner} (TOO OLD, need GCC >= ${MIN_GCC_MAJOR})"
+        return 1
+    fi
+
+    echo "$banner"
+    return 0
+}
+
 run_check() {
     local ok=0
     local git_ver="missing"
@@ -62,21 +95,38 @@ run_check() {
     local cmake_ver="missing"
     local ninja_ver="missing"
     local pkg_ver="missing"
+    local clt_status="missing"
+    local has_clt=1
 
-    if command -v git >/dev/null 2>&1; then
-        git_ver="$(git --version | awk '{print $3}')"
-    else
-        ok=1
+    if [[ "$OS_NAME" == "Darwin" ]]; then
+        if xcode-select -p >/dev/null 2>&1; then
+            clt_status="$(xcode-select -p)"
+        else
+            has_clt=0
+            ok=1
+            git_ver="skipped (install Xcode CLT first)"
+            cxx_ver="skipped (install Xcode CLT first)"
+        fi
     fi
 
-    if command -v c++ >/dev/null 2>&1; then
-        cxx_ver="$(c++ --version | head -n1)"
-    elif command -v g++ >/dev/null 2>&1; then
-        cxx_ver="$(g++ --version | head -n1)"
-    elif command -v clang++ >/dev/null 2>&1; then
-        cxx_ver="$(clang++ --version | head -n1)"
-    else
-        ok=1
+    if [[ "$has_clt" -eq 1 ]]; then
+        if command -v git >/dev/null 2>&1; then
+            git_ver="$(git --version | awk '{print $3}')"
+        else
+            ok=1
+        fi
+
+        if [[ "$OS_NAME" == "Linux" ]]; then
+            if ! cxx_ver="$(check_linux_compiler)"; then
+                ok=1
+            fi
+        else
+            if command -v c++ >/dev/null 2>&1; then
+                cxx_ver="$(c++ --version | head -n1)"
+            else
+                ok=1
+            fi
+        fi
     fi
 
     local raw_cmake
@@ -110,12 +160,6 @@ run_check() {
     printf "  %-12s : %s\n" "pkg-config" "$pkg_ver"
 
     if [[ "$OS_NAME" == "Darwin" ]]; then
-        local clt_status="missing"
-        if xcode-select -p >/dev/null 2>&1; then
-            clt_status="$(xcode-select -p)"
-        else
-            ok=1
-        fi
         local sdl3_ver
         sdl3_ver="$(get_sdl3_version || true)"
         if [[ -z "$sdl3_ver" ]]; then
@@ -133,6 +177,24 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
     exit $?
 fi
 
+ensure_brew_shellenv() {
+    local brew_bin=""
+    if [[ -x /opt/homebrew/bin/brew ]]; then
+        brew_bin="/opt/homebrew/bin/brew"
+    elif [[ -x /usr/local/bin/brew ]]; then
+        brew_bin="/usr/local/bin/brew"
+    fi
+
+    if [[ -n "$brew_bin" ]]; then
+        eval "$("$brew_bin" shellenv)"
+        local shellenv_line="eval \"\$(${brew_bin} shellenv)\""
+        if [[ ! -f "$HOME/.zprofile" ]] || ! grep -Fq "brew shellenv" "$HOME/.zprofile"; then
+            printf '\n%s\n' "$shellenv_line" >> "$HOME/.zprofile"
+            echo "[NungEngine] Added Homebrew PATH to ~/.zprofile. Open a new terminal or run: $shellenv_line"
+        fi
+    fi
+}
+
 setup_macos() {
     if ! xcode-select -p >/dev/null 2>&1; then
         echo "[NungEngine] Xcode Command Line Tools not found. Launching installer..."
@@ -142,18 +204,12 @@ setup_macos() {
     fi
 
     if ! command -v brew >/dev/null 2>&1; then
-        if [[ -x /opt/homebrew/bin/brew ]]; then
-            eval "$(/opt/homebrew/bin/brew shellenv)"
-        elif [[ -x /usr/local/bin/brew ]]; then
-            eval "$(/usr/local/bin/brew shellenv)"
+        if [[ -x /opt/homebrew/bin/brew || -x /usr/local/bin/brew ]]; then
+            ensure_brew_shellenv
         else
             echo "[NungEngine] Installing Homebrew..."
             /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-            if [[ -x /opt/homebrew/bin/brew ]]; then
-                eval "$(/opt/homebrew/bin/brew shellenv)"
-            elif [[ -x /usr/local/bin/brew ]]; then
-                eval "$(/usr/local/bin/brew shellenv)"
-            fi
+            ensure_brew_shellenv
         fi
     fi
 
@@ -175,6 +231,15 @@ setup_macos() {
     if [[ -n "$current_cmake" ]] && ! version_ge "$current_cmake" "$MIN_CMAKE_VERSION"; then
         echo "[NungEngine] Upgrading CMake (${current_cmake} < ${MIN_CMAKE_VERSION})..."
         brew upgrade cmake
+    fi
+}
+
+ensure_local_bin_path() {
+    export PATH="$HOME/.local/bin:$PATH"
+    local line='export PATH="$HOME/.local/bin:$PATH"'
+    if [[ ! -f "$HOME/.profile" ]] || ! grep -Fq '.local/bin' "$HOME/.profile"; then
+        printf '\n%s\n' "$line" >> "$HOME/.profile"
+        echo "[NungEngine] Added ~/.local/bin to ~/.profile. Open a new terminal or run: $line"
     fi
 }
 
@@ -202,13 +267,13 @@ upgrade_linux_cmake() {
 
     if command -v pipx >/dev/null 2>&1; then
         pipx install --force cmake
-        export PATH="$HOME/.local/bin:$PATH"
+        ensure_local_bin_path
         return 0
     fi
 
     if command -v python3 >/dev/null 2>&1; then
         python3 -m pip install --user --upgrade cmake
-        export PATH="$HOME/.local/bin:$PATH"
+        ensure_local_bin_path
         return 0
     fi
 
