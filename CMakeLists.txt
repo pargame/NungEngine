@@ -9,21 +9,23 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if(MSVC)
+    add_compile_options(/utf-8 /fp:precise /W4)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_compile_options(-fno-fast-math -Wall -Wextra)
 endif()
 
+include(FetchContent)
+
 # 1. Headless Core & Simulation (zero SDL / RHI dependencies)
-find_package(nlohmann_json QUIET)
-if(NOT nlohmann_json_FOUND)
-    include(FetchContent)
-    FetchContent_Declare(
-        nlohmann_json
-        GIT_REPOSITORY https://github.com/nlohmann/json.git
-        GIT_TAG        v3.12.0
-    )
-    FetchContent_MakeAvailable(nlohmann_json)
-endif()
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG        v3.12.0
+    GIT_SHALLOW    TRUE
+    FIND_PACKAGE_ARGS 3.11 CONFIG
+)
+FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(nung_core INTERFACE)
 target_include_directories(nung_core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/engine")
@@ -60,12 +62,17 @@ add_test(NAME sim_combat_and_hash COMMAND nung_tests)
 
 # 3. Client (macOS Metal RHI v1 + SDL3)
 if(APPLE)
-    find_package(SDL3 QUIET)
-    if(NOT SDL3_FOUND)
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
-        add_library(SDL3::SDL3 ALIAS PkgConfig::SDL3)
-    endif()
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        SDL3
+        GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+        GIT_TAG        release-3.4.22
+        GIT_SHALLOW    TRUE
+        FIND_PACKAGE_ARGS 3.2 CONFIG
+    )
+    FetchContent_MakeAvailable(SDL3)
 
     add_library(nung_rhi_metal STATIC
         engine/rhi/metal/MetalRhi.mm
