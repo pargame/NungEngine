@@ -14,17 +14,14 @@ jobs:
         include:
           - os: macos-latest
             preset: dev
-            shell: bash
             setup: ./scripts/setup.sh
             server_bin: ./build/dev/nung_server
           - os: ubuntu-latest
             preset: dev
-            shell: bash
             setup: ./scripts/setup.sh
             server_bin: ./build/dev/nung_server
           - os: windows-latest
             preset: dev-win
-            shell: pwsh
             setup: .\scripts\setup.ps1
             server_bin: .\build\dev-win\Debug\nung_server.exe
 
@@ -35,21 +32,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup dependencies
-        shell: ${{ matrix.shell }}
         run: ${{ matrix.setup }}
 
       - name: Configure
-        shell: ${{ matrix.shell }}
         run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
-        shell: ${{ matrix.shell }}
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
-        shell: ${{ matrix.shell }}
         run: ctest --preset ${{ matrix.preset }}
 
       - name: Headless server smoke test
-        shell: ${{ matrix.shell }}
         run: ${{ matrix.server_bin }}
